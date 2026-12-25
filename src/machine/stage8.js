@@ -44,7 +44,7 @@ export function placeBars(B, x, bars, { visible = true } = {}) {
   bars.forEach((k, i) => {
     B.fixed({
       kind: 'box', size: [k.L, BAR.t, BAR.w], round: 0.05, pos: [x, k.y, k.z], rot: Q.axis([1, 0, 0], k.tilt),
-      mat: 'steel', look: 'temper', step: i, note: i, sound: 'bar', e: k.e, eMax: true, mu: 0.25, id: `bar${i}`, visible,
+      mat: 'steel', look: 'temper', step: i, tilt: k.tilt, note: i, sound: 'bar', e: k.e, eMax: true, mu: 0.25, id: `bar${i}`, visible,
     });
   });
 }

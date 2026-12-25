@@ -46,5 +46,5 @@ export function stage5(B, s4, land) {
 
   const wheelR = 2.7, wx = bx - wheelR, wy = 41;
   B.mark('pulley', [wx, wy, fz]); B.mark('bucket', [bx, by, fz]);
-  return { fx, fz, bx, by, wx, wy, wheelR, bucketTop, hgt, R };
+  return { fx, fz, bx, by, wx, wy, wheelR, bucketTop, hgt, R, bottom, top };
 }

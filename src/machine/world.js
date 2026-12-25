@@ -29,7 +29,7 @@ export function assemble({ land, bars, bowl, dress } = {}) {
     o.s8 = stage8(B, o.s7);
     o.s7.scrollX = o.s8.x + 17.5; o.s7.scrollY = o.s7.deck - 1.4; o.s7.scrollZ = o.s7.z + 7.4;
     if (bars) placeBars(B, o.s8.x, bars);
-    if (bowl) extra = stage9(B, bowl, o.s7);
+    if (bowl) { extra = stage9(B, bowl, o.s7); o.scroll = extra.scroll; o.s9ready = !!bars; }
   }
   if (dress) dress(B, o);
   o.world = B.finish(extra);
