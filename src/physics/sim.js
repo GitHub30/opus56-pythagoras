@@ -19,12 +19,15 @@ export class Sim {
   constructor(RAPIER, world, opts = {}) {
     this.RAPIER = RAPIER;
     this.def = world;
-    this.g = opts.gravity ?? world.gravity;
-    // 重力だけで動く装置は、g を変えても軌道が同じで時間だけ √(g0/g) 倍になる(相似則)。
-    // 刻み幅も同じ比で伸ばし、1 ステップで落ちる距離を一定に保つ。
-    this.k = Math.sqrt(this.g / world.gravity);
-    this.dt = (opts.dt ?? world.dt) / this.k;
-    this.time = 0;
+    this.g = world.gravity;
+    this.dt = opts.dt ?? world.dt;
+    // 重力だけで動く装置は、g を変えても軌道が同じで、時間だけ √(g0/g) 倍になる(相似則)。
+    // 衝突も空気抵抗(速さの 2 乗)もこの法則に従う。そこで運動は常に基準の重力で解き、
+    // 経過時間だけを k 倍速く進める。従わないのは渦電流(速さの 1 乗)と電球の発熱で、
+    // この 2 つにだけ k が顔を出す。
+    this.k = Math.sqrt((opts.gravity ?? world.gravity) / world.gravity);
+    this.tau = 0; // 基準の重力で測った時間
+    this.time = 0; // 実際に流れた時間 = tau / k
     this.stepCount = 0;
     this.air = opts.air ?? true;
     this.events = [];
@@ -35,7 +38,7 @@ export class Sim {
     const ip = w.integrationParameters;
     ip.lengthUnit = 1;
     ip.numSolverIterations = world.solverIterations ?? 6;
-    ip.contact_natural_frequency = (world.contactHz ?? 120) * this.k;
+    ip.contact_natural_frequency = world.contactHz ?? 120;
     ip.maxCcdSubsteps = 2;
     this.queue = new RAPIER.EventQueue(true);
 
@@ -43,6 +46,7 @@ export class Sim {
     this.byId = new Map();
     this.colliderInfo = new Map();
     this.balls = [];
+    this.freezers = [];
     for (const def of world.bodies) this.#addBody(def);
     this.joints = (world.joints ?? []).map((j) => this.#addJoint(j));
     this.surfaces = [
@@ -50,7 +54,11 @@ export class Sim {
       ...(world.revolves ?? []).map((d) => new Revolve(d)),
     ];
     this.ropes = (world.ropes ?? []).map((r) => this.#addRope(r));
+    this.cradles = (world.cradles ?? []).map((c) => ({ ...c, b: c.balls.map((id) => this.byId.get(id)), hits: 0 }));
     this.movers = (world.movers ?? []).map((m) => ({ ...m, b: this.byId.get(m.body) }));
+    this.lamp = world.lamp ? { ...world.lamp, b: this.byId.get(world.lamp.ball), on: false, since: 0, T: 293, lit: false } : null;
+    this.scroll = world.scroll ? { ...world.scroll, s: 0, v: 0, go: -1, done: false } : null;
+    this.fields = world.fields ?? [];
     this.rules = world.rules ?? [];
     this.ruleDone = new Array(this.rules.length).fill(false);
     this.pairs = new Map();
@@ -72,8 +80,8 @@ export class Sim {
     if (def.type === 'dynamic') {
       desc.setCanSleep(def.canSleep ?? true);
       if (def.ccd) desc.setCcdEnabled(true);
-      if (def.linDamp) desc.setLinearDamping(def.linDamp * this.k);
-      if (def.angDamp) desc.setAngularDamping(def.angDamp * this.k);
+      if (def.linDamp) desc.setLinearDamping(def.linDamp);
+      if (def.angDamp) desc.setAngularDamping(def.angDamp);
       if (def.ball) desc.setGravityScale(0); // 球の重力と空気抵抗は自前で積分する
       if (def.iters) desc.setAdditionalSolverIterations(def.iters);
     }
@@ -84,6 +92,13 @@ export class Sim {
       const col = w.createCollider(cd, body);
       this.colliderInfo.set(col.handle, { rec, c });
       if (rec.collider === undefined) rec.collider = col;
+    }
+    if (def.freeze) {
+      // 小さく軽い札は、秒速 4cm 相当の力積より弱い接触の通知を受け取らない
+      const lim = (body.mass() * 4) / this.dt;
+      for (let i = 0; i < body.numColliders(); i++) body.collider(i).setContactForceEventThreshold(lim);
+      this.freezers.push(rec);
+      rec.still = 0;
     }
     if (def.asleep && def.type === 'dynamic') body.sleep();
     if (def.ball) {
@@ -125,7 +140,8 @@ export class Sim {
     if (c.groups !== undefined) d.setCollisionGroups(c.groups);
     if (c.sensor) d.setSensor(true);
     d.setActiveEvents(RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS);
-    d.setContactForceEventThreshold(0);
+    // 球は転がり抵抗の計算に毎ステップの接触力を使う。それ以外は衝突音になる強さだけ拾う
+    d.setContactForceEventThreshold(c.shape === 'ball' ? 0 : c.quiet ?? 0);
     return d;
   }
 
@@ -203,7 +219,7 @@ export class Sim {
     const cap = rope.def.maxTension ? rope.def.maxTension * dt : Infinity;
     if (lam > cap) lam = cap;
     rope.tension = lam / dt;
-    if (!rope.wasTaut && cdot > 15 * this.k) this.events.push({ t: this.time, type: 'taut', id: rope.def.id, v: cdot, x: s.A.x, y: s.A.y, z: s.A.z });
+    if (!rope.wasTaut && cdot > 15) this.events.push({ t: this.time, type: 'taut', id: rope.def.id, v: cdot, x: s.A.x, y: s.A.y, z: s.A.z });
     rope.wasTaut = true;
     if (ba.isDynamic()) ba.applyImpulseAtPoint({ x: -lam * s.ax, y: -lam * s.ay, z: -lam * s.az }, s.A, true);
     if (bb.isDynamic()) bb.applyImpulseAtPoint({ x: -lam * s.bx, y: -lam * s.by, z: -lam * s.bz }, s.B, true);
@@ -222,7 +238,7 @@ export class Sim {
   }
 
   #solveBall(rec) {
-    const { dt, k } = this;
+    const { dt } = this;
     const b = rec.ball, body = rec.body;
     if (body.isSleeping() || !body.isEnabled()) { b.surf = 0; return; }
     const p = body.translation(), vv = body.linvel(), ww = body.angvel();
@@ -235,6 +251,14 @@ export class Sim {
       const sp = Math.sqrt(vx * vx + vy * vy + vz * vz);
       const f = 1 / (1 + b.drag * sp * dt);
       vx *= f; vy *= f; vz *= f;
+    }
+    // 渦電流ブレーキ: 磁石の並んだ区間を通る導体球には、速さに比例した抵抗がはたらく(レンツの法則)
+    if (rec.def.eddy) {
+      for (const f of this.fields) {
+        if (p.x < f.lo[0] || p.x > f.hi[0] || p.y < f.lo[1] || p.y > f.hi[1] || p.z < f.lo[2] || p.z > f.hi[2]) continue;
+        const q = 1 / (1 + (f.rate / this.k) * rec.def.eddy * dt);
+        vx *= q; vy *= q; vz *= q; wx *= q; wy *= q; wz *= q;
+      }
     }
     // 直前のステップで Rapier 側の面から受けていた力による転がり抵抗
     if (b.force > 0) {
@@ -261,7 +285,7 @@ export class Sim {
       if (gap + vn * dt > 0.05) continue;
       // めり込みは一気に直さず、毎ステップ 2 割ずつ戻す
       c.gapT = gap < 0 ? gap * 0.8 : 0;
-      c.rest = !b.prev.has(s) && vn < -6 * k ? -s.e * vn : 0;
+      c.rest = !b.prev.has(s) && vn < -6 ? -s.e * vn : 0;
       c.vin = vn;
       c.lam = c.tx = c.ty = c.tz = c.rx = c.ry = c.rz = c.sp = 0;
       n++;
@@ -320,9 +344,9 @@ export class Sim {
         b.touching.add(c.s);
         total += c.lam;
         if (c.lam > best) { best = c.lam; bs = c.s; }
-        if (!b.prev.has(c.s) && -c.vin > 9 * k && this.time - b.lastImpact > 0.012 / k) {
-          b.lastImpact = this.time;
-          this.events.push({ t: this.time, type: 'hit', a: rec.id, b: c.s.id, sa: rec.def.sound, sb: c.s.sound, j: (m * -c.vin) / k, x: p.x, y: p.y, z: p.z });
+        if (!b.prev.has(c.s) && -c.vin > 9 && this.tau - b.lastImpact > 0.012) {
+          b.lastImpact = this.tau;
+          this.events.push({ t: this.time, type: 'hit', a: rec.id, b: c.s.id, sa: rec.def.sound, sb: c.s.sound, j: m * -c.vin, x: p.x, y: p.y, z: p.z });
         }
       }
       b.railForce = total / dt;
@@ -333,9 +357,56 @@ export class Sim {
     body.setAngvel({ x: wx, y: wy, z: wz }, false);
   }
 
+  /**
+   * ニュートンのゆりかご。
+   * 一般的なソルバーは「接触し合う球の列」をまとめて 1 つの塊として解くため、端の 1 個だけが
+   * 飛び出す現象を再現できない。実物では縮みの波が 1 対ずつ順に伝わるので、隣り合う 2 球の
+   * 衝突(運動量保存+反発係数)を、近づく対がなくなるまで順番に解く。
+   */
+  #solveCradle(c) {
+    const { dt } = this;
+    const B = c.b, n = B.length;
+    if (B.every((r) => r.body.isSleeping())) return;
+    const P = B.map((r) => r.body.translation()), w = B.map((r) => r.body.angvel().z), was = [...w];
+    const L = c.L, piv = c.pivots;
+    // 振り子の角速度だけを状態量にする。球心の速度は ω × (球心 - 支点)
+    const vel = (i) => [-w[i] * (P[i].y - piv[i][1]), w[i] * (P[i].x - piv[i][0])];
+    let peak = 0;
+    for (let sweep = 0; sweep < 40; sweep++) {
+      let any = false;
+      for (let i = 0; i + 1 < n; i++) {
+        let nx = P[i + 1].x - P[i].x, ny = P[i + 1].y - P[i].y;
+        const d = Math.sqrt(nx * nx + ny * ny); nx /= d; ny /= d;
+        const a = vel(i), b = vel(i + 1);
+        const u = (a[0] - b[0]) * nx + (a[1] - b[1]) * ny;
+        const gap = d - 2 * c.r;
+        if (u <= 1e-4 || gap - u * dt > 0.0008) continue;
+        const e = u > 2 ? c.e : 0;
+        // 振り子 i の、法線方向の力積 J に対する応答 dω = J·(腕 × n)/I
+        const ai = -(P[i].y - piv[i][1]) * nx + (P[i].x - piv[i][0]) * ny;
+        const aj = -(P[i + 1].y - piv[i + 1][1]) * nx + (P[i + 1].x - piv[i + 1][0]) * ny;
+        const J = ((1 + e) * u) / (ai * ai + aj * aj);
+        w[i] -= J * ai; w[i + 1] += J * aj;
+        if (u > peak) peak = u;
+        any = true;
+      }
+      if (!any) break;
+    }
+    for (let i = 0; i < n; i++) {
+      if (w[i] === was[i]) continue;
+      const v = vel(i);
+      B[i].body.setLinvel({ x: v[0], y: v[1], z: 0 }, true);
+      B[i].body.setAngvel({ x: 0, y: 0, z: w[i] }, true);
+    }
+    if (peak > 4) {
+      c.hits++;
+      const m = B[0].body.mass();
+      this.events.push({ t: this.time, type: 'hit', a: B[0].id, b: B[1].id, sa: 'steel', sb: 'steel', cradle: true, j: 0.5 * m * peak, x: P[2].x, y: P[2].y, z: P[2].z });
+    }
+  }
+
   #move(m) {
-    const T = this.time * this.k;
-    let s = (T - m.t0) / m.dur;
+    let s = (this.tau - m.t0) / m.dur;
     if (s < 0) s = 0; else if (s > 1) s = 1;
     s = s * s * (3 - 2 * s);
     m.b.body.setNextKinematicTranslation({
@@ -346,13 +417,15 @@ export class Sim {
   }
 
   step() {
-    const { dt, k } = this;
+    const { dt } = this;
     for (const m of this.movers) this.#move(m);
     for (const r of this.balls) this.#solveBall(r);
     for (const r of this.ropes) this.#solveRope(r);
+    for (const c of this.cradles) this.#solveCradle(c);
     this.w.step(this.queue);
     this.stepCount++;
-    this.time = this.stepCount * dt;
+    this.tau = this.stepCount * dt;
+    this.time = this.tau / this.k;
 
     for (const r of this.balls) { r.ball.force = 0; r.ball.other = null; }
     this.queue.drainContactForceEvents((ev) => {
@@ -364,28 +437,89 @@ export class Sim {
       if (b.rec.ball) { b.rec.ball.force += F; b.rec.ball.other = a; }
       this.#impact(a, b, F * dt, h1, h2);
     });
+    if (this.stepCount % 10 === 0) this.#freeze();
+    this.#circuit();
+    this.#unroll();
     for (let i = 0; i < this.rules.length; i++) if (!this.ruleDone[i]) this.#rule(i);
+  }
+
+  /** 倒れて完全に止まった札は、以後は静止物として扱う(静止摩擦で動かないのと同じ) */
+  #freeze() {
+    const lim = 0.8;
+    for (let i = this.freezers.length - 1; i >= 0; i--) {
+      const r = this.freezers[i], b = r.body;
+      if (b.isSleeping()) continue;
+      const q = b.rotation();
+      if (1 - 2 * (q.x * q.x + q.z * q.z) > 0.9) continue; // まだ立っている
+      const v = b.linvel(), w = b.angvel();
+      const e = v.x * v.x + v.y * v.y + v.z * v.z + w.x * w.x + w.y * w.y + w.z * w.z;
+      r.still = e < lim ? r.still + 1 : 0;
+      if (r.still < 14) continue;
+      b.setBodyType(this.RAPIER.RigidBodyType.Fixed, false);
+      this.freezers.splice(i, 1);
+    }
   }
 
   /** 接触力の立ち上がりを「ぶつかった音」として拾う */
   #impact(a, b, J, h1, h2) {
-    const { k } = this;
     const key = h1 < h2 ? h1 * 1e6 + h2 : h2 * 1e6 + h1;
     let rec = this.pairs.get(key);
     if (!rec) { rec = { t: -1, last: -1 }; this.pairs.set(key, rec); }
-    const fresh = this.time - rec.last > 0.004 / k;
-    rec.last = this.time;
+    const fresh = this.tau - rec.last > 0.004;
+    rec.last = this.tau;
     const ma = a.rec.def.type === 'dynamic' ? a.rec.body.mass() : Infinity, mb = b.rec.def.type === 'dynamic' ? b.rec.body.mass() : Infinity;
     const mu = 1 / (1 / ma + 1 / mb);
-    const dv = J / mu / k;
-    if (dv > (fresh ? 5 : 22) && this.time - rec.t > 0.02 / k) {
-      rec.t = this.time;
+    const dv = J / mu;
+    if (dv > (fresh ? 5 : 22) && this.tau - rec.t > 0.02) {
+      rec.t = this.tau;
       const p = (a.rec.def.type === 'dynamic' ? a : b).rec.body.translation();
-      this.events.push({ t: this.time, type: 'hit', a: a.rec.id, b: b.rec.id, sa: a.c.sound ?? a.rec.def.sound, sb: b.c.sound ?? b.rec.def.sound, na: a.c.note, nb: b.c.note, j: J / k, x: p.x, y: p.y, z: p.z });
+      this.events.push({ t: this.time, type: 'hit', a: a.rec.id, b: b.rec.id, sa: a.c.sound ?? a.rec.def.sound, sb: b.c.sound ?? b.rec.def.sound, na: a.c.note, nb: b.c.note, j: J, x: p.x, y: p.y, z: p.z });
     }
   }
 
-  /** 電気接点など、状態の監視 */
+  /**
+   * 2 つに割れた銅の皿を鋼球が橋渡しすると回路が閉じ、電球が灯る。
+   * フィラメントは「電気で温まり、T⁴ で放射して冷える」熱収支をそのまま積分するので、
+   * 球が転がって接点が途切れるあいだは、ちらついてから安定する。
+   */
+  #circuit() {
+    const L = this.lamp, dt = this.dt / this.k; // 発熱は実際の時間で進む
+    if (!L) return;
+    const p = L.b.body.translation(), dx = p.x - L.x, dz = p.z - L.z;
+    const on = L.b.ball.railForce > 0 && dx * dx < L.half * L.half && dz * dz < 9 && p.y < L.y;
+    if (on !== L.on) {
+      L.on = on; L.since = this.time;
+      this.events.push({ t: this.time, type: 'circuit', on, x: p.x, y: p.y, z: p.z });
+    }
+    const T = L.T, x = T / 2700, ratio = 2700 / T;
+    // 抵抗は T^1.2 に比例(x^1.2 = x·x^0.2 を平方根で近似せず、べき乗を避けて有理式で評価)
+    const r02 = 0.62 + 0.48 * x - 0.1 * x * x;
+    L.T = T + (dt * 2700 * ((on ? ratio / r02 : 0) - x * x * x * x)) / 0.21;
+    if (L.T < 293) L.T = 293;
+    if (!L.lit && on && this.time - L.since > 0.1) {
+      L.lit = true; this.flags.lit = this.time;
+      this.events.push({ t: this.time, type: 'flag', flag: 'lit', x: p.x, y: p.y, z: p.z });
+      if (this.scroll) this.scroll.go = this.tau + 0.25;
+    }
+  }
+
+  /** 巻物: 軸が紙をほどきながら落ちる(並進と回転の運動方程式。ヨーヨーと同じ) */
+  #unroll() {
+    const S = this.scroll, dt = this.dt;
+    if (!S || S.go < 0 || this.tau < S.go || S.done) return;
+    const rest = S.len - S.s;
+    const r2 = S.core * S.core + (S.paper * rest) / Math.PI; // 残りの紙で決まる巻き半径の 2 乗
+    const beta = (0.5 * (S.core * S.core * S.mCore + r2 * S.mPaper * (rest / S.len))) / (r2 * (S.mCore + S.mPaper * (rest / S.len)));
+    S.v += (this.g / (1 + beta)) * dt;
+    S.v *= 1 - 0.9 * dt;
+    S.s += S.v * dt;
+    if (S.s >= S.len) {
+      S.s = S.len;
+      if (S.v > 14) { this.events.push({ t: this.time, type: 'hit', a: 'scroll', b: 'scroll', sa: 'scroll', sb: 'scroll', j: S.v * 6, x: S.x, y: S.y - S.len, z: S.z }); S.v *= -0.34; } else { S.v = 0; S.done = true; }
+    }
+  }
+
+  /** 状態の監視 */
   #rule(i) {
     const r = this.rules[i];
     if (r.type === 'touch') {
@@ -393,6 +527,10 @@ export class Sim {
       let hit = false;
       this.w.contactPair(a.collider, b.collider, () => { hit = true; });
       if (!hit) return;
+    } else if (r.type === 'bridge') {
+      // 2 つに割れた銅の皿を鋼球が橋渡しすると回路が閉じる
+      const b = this.byId.get(r.body), p = b.body.translation(), dx = p.x - r.x, dz = p.z - r.z;
+      if (!(b.ball.railForce > 0) || dx * dx + dz * dz > r.within * r.within) return;
     } else if (r.type === 'below') {
       const p = this.byId.get(r.body).body.translation();
       if (p[r.axis ?? 'y'] > r.value) return;
