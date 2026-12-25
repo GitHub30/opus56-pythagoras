@@ -42,7 +42,7 @@
 
 ## 見た目
 
-- 部屋の中を何度もはね返る光は、Blender Cycles で先に計算し、物の表面に焼きつけてあります
+- 部屋の中を何度もはね返る光は、Blender Cycles で先に計算し、OpenImageDenoise で雑音を取ってから、物の表面に焼きつけてあります
 - 動く物の影、机への映り込み、球の映り込み、ガラスの屈折、レンズのぼけは、その場で計算しています
 - 木目や金属の傷は画像を使わず、立体の関数で作っています
 - 止めているあいだは、画素の中の位置とレンズの上の位置を変えながら何枚も重ねて、画質を上げていきます
@@ -77,4 +77,4 @@ python tools/build-fonts.py <書体の場所>  # 画面で使う文字だけを�
 
 ## 使ったもの
 
-three.js(MIT)、Rapier(Apache-2.0)、Blender Cycles、Kaisei Decol と Zen Kaku Gothic New(SIL OFL 1.1)。使用許諾の全文は [licenses.txt](public/licenses.txt) にあります。
+three.js(MIT)、Rapier(Apache-2.0)、Blender Cycles、OpenImageDenoise、Kaisei Decol と Zen Kaku Gothic New(SIL OFL 1.1)。使用許諾の全文は [licenses.txt](public/licenses.txt) にあります。

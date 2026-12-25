@@ -5,6 +5,8 @@ precision highp float; precision highp int;
 precision highp sampler2D; precision highp sampler3D; precision highp sampler2DShadow; precision highp samplerCube;
 #define PI 3.14159265359
 #define sat(x) clamp(x, 0., 1.)
+/** 数でない値や無限大か。ひとつでも混じると、にじみやぼけの処理で画面に広がってしまう(比較の式は最適化で消されうるので、ビットで見る) */
+bool broken(vec3 c) { return (floatBitsToUint(c.x + c.y + c.z) & 0x7f800000u) == 0x7f800000u; }
 `;
 
 // ---------------------------------------------------------------- 頂点
@@ -269,7 +271,7 @@ Surf surface() {
 /** 高さの変化から法線を傾ける */
 vec3 bump(vec3 P, vec3 N, float h) {
   vec3 dx = dFdx(P), dy = dFdy(P); float hx = dFdx(h), hy = dFdy(h); vec3 r1 = cross(dy, N), r2 = cross(N, dx); float det = dot(dx, r1);
-  vec3 g = sign(det) * (hx * r1 + hy * r2); return normalize(abs(det) * N - g);
+  vec3 g = sign(det) * (hx * r1 + hy * r2), n = abs(det) * N - g; float l = dot(n, n); return l > 1e-20 && l < 1e20 ? n * inversesqrt(l) : N; // 輪郭のごく斜めの面では 0 ÷ 0 になる
 }
 `;
 
@@ -422,6 +424,7 @@ void main() {
   #endif
   #endif
   #endif
+  if (broken(col)) discard;
   #ifdef LITE
   outColor = vec4(min(col, vec3(30.)), max(P.y, 0.)); // 高さは、机への映り込みのぼかしに使う
   #else
@@ -450,7 +453,8 @@ void main() {
   vec3 V = normalize(uEye - vP); vec3 N = normalize(vN); vec3 col; float alpha = 1.;
   if (vK.z > 1.5) { // 透明な板
     if (!gl_FrontFacing) N = -N; float nv = sat(dot(N, V)), f = .04 + .96 * pow(1. - nv, 5.);
-    outColor = vec4(env(vP, reflect(-V, N), .04) * uDay * f + vec3(.75, .95, .88) * .012 * uDay, .06 + f * .9); return;
+    float rim = smoothstep(.25, .85, 1. - abs(N.z)); // 切り口には、板の中を伝わってきた光が集まる
+    outColor = vec4(env(vP, reflect(-V, N), .04) * uDay * f + vec3(.75, .95, .88) * .012 * uDay + env(vP, normalize(N + vec3(0., .6, 0.)), .5) * vec3(.62, .86, .78) * uDay * rim * .55, .06 + f * .9 + rim * .42); return;
   }
   #ifdef DYNAMIC
   vec3 C = vC; float r = vX.z; vec4 q = vec4(-vQ.xyz, vQ.w); float seed = vX.w * .37;
@@ -483,6 +487,7 @@ void main() {
   col = in_ + T * behind(E, o, sunC) * absorb * (1. - F) * .96 + env(P, reflect(-V, N), .02) * uDay * F;
   float n1 = hash12(floor(a.xy * 40.)); col += sunC * spec(N, V, uSunDir, vec3(.04), .06, .01);
   vec3 tl = uLampPos - C; col += uLamp.rgb * uLamp.w * LAMPI / dot(tl, tl) * spec(N, V, normalize(tl), vec3(.04), .06, .06);
+  if (broken(col)) discard;
   outColor = vec4(min(col, vec3(48.)), gl_FragCoord.w);
 }`;
 
