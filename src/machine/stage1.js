@@ -2,9 +2,9 @@
 import { V, Q, rad } from './vec.js';
 import { Track } from './track.js';
 
-export function railPair(B, name, track, { mu = 0.35, e = 0.2, crr = 0.0016, ties = 5.2, skip = [] } = {}) {
-  B.wire(`${name}L`, track.left, track.r, { mu, e, crr });
-  B.wire(`${name}R`, track.right, track.r, { mu, e, crr });
+export function railPair(B, name, track, { mu = 0.35, e = 0.2, crr = 0.0016, ties = 5.2, skip = [], trim = 0 } = {}) {
+  B.wire(`${name}L`, track.left, track.r, { mu, e, crr, trim });
+  B.wire(`${name}R`, track.right, track.r, { mu, e, crr, trim });
   // 枕木: 2 本の針金を下で結ぶ U 字の細い棒
   const out = [];
   for (let s = 1.2; s < track.length - 0.6; s += ties) {

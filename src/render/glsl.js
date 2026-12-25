@@ -46,7 +46,7 @@ void main() {
   #endif
   gl_Position = uVP * vec4(p, 1.);
 }`;
-export const DEPTH_FRAG = HEAD + `void main() {}`;
+export const DEPTH_FRAG = HEAD + `layout(location = 0) out vec4 o; void main() { o = vec4(0.); }`;
 
 // ---------------------------------------------------------------- 光
 export const LIGHT = /* glsl */ `
@@ -56,7 +56,7 @@ uniform sampler3D tProbe; uniform vec3 uPrMin, uPrStep, uPrSize;
 uniform sampler2D tEnv; uniform vec4 uEnvX; // 起点, 間隔, 個数, 高さ
 uniform vec4 uRoomA, uRoomB, uDesk;
 uniform sampler2DShadow tSun0; uniform sampler2DShadow tSun1; uniform sampler2D tSunZ; uniform sampler2DShadow tSunD;
-uniform mat4 uSunVP, uSunDVP; uniform vec4 uSunSize; // 1 texel の大きさ(cm) ×3, 奥行き(cm)
+uniform mat4 uSunVP, uSunDVP; uniform vec4 uSunSize, uSunX, uSunY; uniform vec3 uSunDK; // 1 texel の大きさ(cm) ×3, 奥行き(cm)
 uniform vec4 uSph[14]; uniform vec4 uSphC[14]; uniform int uSphN;
 uniform vec4 uWin, uWinM; uniform float uWinX;
 uniform float uJit;
@@ -108,22 +108,22 @@ float window(vec3 P) {
   return a.x * a.y * (1. - m1) * (1. - m2) * (1. - m3);
 }
 const vec2 DISK[12] = vec2[12](vec2(-.326,-.406),vec2(-.840,-.074),vec2(-.696,.457),vec2(-.203,.621),vec2(.962,-.195),vec2(.473,-.480),vec2(.519,.767),vec2(.185,-.893),vec2(.507,.064),vec2(.896,.412),vec2(-.322,-.933),vec2(-.792,-.598));
-float pcf(sampler2DShadow t, vec3 c, float r, mat2 m) { float s = 0.; for (int i = 0; i < 12; i++) s += texture(t, vec3(c.xy + m * DISK[i] * r, c.z)); return s / 12.; }
+/** g: 面の傾きによる深さの変化。面と平行にずらして比べるので、広くぼかしても縞が出ない */
+float pcf(sampler2DShadow t, vec3 c, float r, mat2 m, vec2 g) { float s = 0.; for (int i = 0; i < 12; i++) { vec2 d = m * DISK[i] * r; s += texture(t, vec3(c.xy + d, c.z + dot(d, g))); } return s / 12.; }
 
 /** 太陽の影。遮る物までの距離に比例して輪郭がやわらぐ */
 float sunShadow(vec3 P, vec3 N, float ndl) {
-  vec3 o = P + N * (.035 + .05 * (1. - ndl));
+  vec2 g = clamp(vec2(dot(N, uSunX.xyz), dot(N, uSunY.xyz)) / max(ndl, .1), -6., 6.); vec3 o = P + N * .03;
   float a = 6.2831853 * ign(gl_FragCoord.xy); mat2 m = mat2(cos(a), sin(a), -sin(a), cos(a));
   vec3 c = (uSunVP * vec4(o, 1.)).xyz * .5 + .5; float s = 1.;
   if (all(greaterThan(c.xy, vec2(.001))) && all(lessThan(c.xy, vec2(.999)))) {
-    float zb = 0., nb = 0.;
-    for (int i = 0; i < 6; i++) { float z = texture(tSunZ, c.xy + m * DISK[i * 2] * uSunSize.z).r; if (z < c.z - .0006) { zb += z; nb += 1.; } }
-    float w = nb > 0. ? (c.z - zb / nb) * uSunSize.w * .0062 : 0.; // 半影の半径(cm)
-    float tx = uSunSize.x; // 1 texel(cm)
-    s = w < tx * 5. ? pcf(tSun0, vec3(c.xy, c.z - .0002), max(w / tx, 1.1) / SUN_RES, m) : pcf(tSun1, vec3(c.xy, c.z - .0009), (w / tx) / SUN_RES, m);
+    vec2 k = g * uSunX.w; float zb = 0., nb = 0., e = (abs(k.x) + abs(k.y)) / 1024. + .0004;
+    for (int i = 0; i < 6; i++) { vec2 d = m * DISK[i * 2] * uSunSize.z; float z = texture(tSunZ, c.xy + d).r; if (z < c.z + dot(d, k) - e) { zb += z; nb += 1.; } }
+    float w = nb > 0. ? (c.z - zb / nb) * uSunSize.w * .0062 : 0., tx = uSunSize.x; // 半影の半径と 1 画素の大きさ(cm)
+    s = w < tx * 7. ? pcf(tSun0, vec3(c.xy, c.z - e * 1024. / SUN_RES), max(w / tx, 1.2) / SUN_RES, m, k) : pcf(tSun1, vec3(c.xy, c.z - e), (w / tx) / SUN_RES, m, k);
   }
   vec3 d = (uSunDVP * vec4(o, 1.)).xyz * .5 + .5;
-  if (all(greaterThan(d.xy, vec2(.002))) && all(lessThan(d.xy, vec2(.998)))) s *= pcf(tSunD, vec3(d.xy, d.z - .0004), 1.6 / 2048., m);
+  if (all(greaterThan(d.xy, vec2(.002))) && all(lessThan(d.xy, vec2(.998)))) { vec2 k = g * uSunDK.x; s *= pcf(tSunD, vec3(d.xy, d.z - (abs(k.x) + abs(k.y)) * uSunDK.y - .0002), 1.8 * uSunDK.y, m, k); }
   return s;
 }
 
@@ -165,35 +165,40 @@ struct Surf { vec3 alb; vec3 f0; float rough; float coat; float coatR; float h; 
 vec4 nz(vec3 p) { return texture(tN, p); }
 float h11(float p) { p = fract(p * .1031); p *= p + 33.33; p *= p + p; return fract(p); }
 
-void woodSurf(vec3 p, float seed, inout Surf s, float faceNoise) {
-  float m = vT.z, joint = 0.;
-  if (m < .5 || abs(m - FLOOR) < .5) { // 机と床は板を継いで作る
-    float w = m < .5 ? 13.6 : 14., q = p.z / w, i = floor(q), h = h11(i + 3.7); joint = (.5 - abs(q - i - .5)) * w;
-    p.x += h * 61.; p.y += 3. + h * 5.; p.z = (q - i - .5) * w * (h > .5 ? 1. : -1.) + (h11(i + 9.1) - .5) * 9.; seed += h;
-    if (m > .5) { float L = 126., u = p.x / L; joint = min(joint, (.5 - abs(fract(u) - .5)) * L); p.y += h11(floor(u) + i * 7.) * 4.; }
+/** なめらかにつないだ雑音。p は「ますの数」。拡大しても角が出ない */
+vec4 sn(vec3 p) { vec3 i = floor(p), f = p - i; f = f * f * (3. - 2. * f); return textureLod(tN, (i + f + .5) / 64., 0.); }
+
+/** 木: 幹の芯のまわりに重なる年輪を、部品の形で切り出したときに見える模様をそのまま計算する */
+void woodSurf(vec3 p, float seed, inout Surf s) {
+  float m = vT.z, joint = 1e3; bool desk = m < .5, board = desk || abs(m - FLOOR) < .5;
+  if (board) { // 机と床は板を継いで作る
+    float w = desk ? 13.6 : 14., q = p.z / w, i = floor(q), h = h11(i + 3.7); joint = (.5 - abs(q - i - .5)) * w;
+    p.x += h * 61.; p.y += 2.5 + h * 6.; p.z = (q - i - .5) * w * (h > .5 ? 1. : -1.) + (h11(i + 9.1) - .5) * 9.; seed += h;
+    if (!desk) { float L = 126., u = p.x / L; joint = min(joint, (.5 - abs(fract(u) - .5)) * L); p.y += h11(floor(u) + i * 7.) * 4.; }
   }
-  vec4 w1 = nz(p * vec3(.0032, .011, .011) + seed * 3.1), w2 = nz(p * vec3(.011, .045, .045) + seed * 1.7);
-  vec2 c = p.yz + (w1.xy - .5) * 3.4 + (w2.xy - .5) * .8;
-  float r = length(c) / vK.z + (w2.z - .5) * 1.2, fw = fwidth(r), f = fract(r);
-  float late = smoothstep(.25, .93, f) * (1. - smoothstep(.95, 1., f)); late = mix(late, .36, smoothstep(.2, .8, fw));
-  late *= .55 + .9 * h11(floor(r) + seed * 91.);
-  vec4 st = nz(p * vec3(.007, .24, .24) + seed), fi = nz(p * vec3(.022, .95, .95) + seed * 2.3), po = nz(p * vec3(.055, 1.25, 1.25) + seed * 5.1);
-  float pore = smoothstep(.66, .8, po.x) * (.35 + .65 * late) * vK.w;
-  float t = sat(late * .85 + (st.x - .5) * .62 + (fi.x - .5) * .3 + (w1.z - .5) * .5);
-  s.alb = mix(vA.rgb, vB.rgb, t) * (1. - .55 * pore) * (.9 + .2 * w2.w);
+  // 幹はまっすぐな円柱ではない: 先細り、ゆるい曲がり、こまかな波打ち
+  vec4 w1 = sn(p * vec3(.030, .085, .085) + seed * 37.), w2 = sn(p * vec3(.085, .34, .34) + seed * 53.), w3 = nz(p * vec3(.0052, .031, .031) + seed * 1.7);
+  vec2 c = p.yz + (w1.xy - .5) * 2.3 + (w2.xy - .5) * .42; float r = length(c) + p.x * .011;
+  r = r / vK.z + (sn(vec3(r * .55, seed * 61., 3.)).x - .5) * 1.5 + (w3.x - .5) * .16; // 年ごとの育ちの差
+  float fw = fwidth(r), f = fract(r), ring = floor(r);
+  float late = f * f * (1.5 - .5 * f) * (1. - smoothstep(1. - max(.05, fw * 1.2), 1., f)); late = mix(late, .3, smoothstep(.22, .75, fw)) * (.62 + .7 * h11(ring + seed * 91.));
+  vec4 st = nz(p * vec3(.0055, .13, .13) + seed), fi = nz(p * vec3(.016, .62, .62) + seed * 2.3), po = nz(p * vec3(.040, 1.05, 1.05) + seed * 5.1);
+  float open = desk ? .45 : 1., pore = smoothstep(.68, .82, po.x) * (.3 + .7 * late) * vK.w * open;
+  float t = sat(late * .78 + (st.x - .5) * .42 + (fi.x - .5) * .26 + (w1.z - .5) * .42 + .06);
+  s.alb = mix(vA.rgb, vB.rgb, t) * (1. - .5 * pore) * (.88 + .24 * w2.w);
   #ifdef DYNAMIC
   if (m > DYE - .5 && m < DYE + 1.5) { // 染めたドミノ。木目は染料の下に透ける
     vec3 dye = texture(tLut, vec2((vT.x + .5) / 256., m < DYE + .5 ? .125 : .375)).rgb;
     float g = dot(s.alb, vec3(.4)) / dot(vA.rgb, vec3(.4));
-    vec3 col = dye * (.45 + .72 * g) * (1. - .3 * pore);
+    vec3 col = dye * (.42 + .72 * g) * (1. - .3 * pore);
     vec3 fn = abs(normalize(cross(dFdx(vO), dFdy(vO)))); float edge = 1. - max(fn.x, max(fn.y, fn.z)); // 角は少し擦れて木地が出る
     float wear = smoothstep(.02, .22, edge) * smoothstep(.42, .62, st.y * .5 + fi.y * .3 + w2.x * .3);
-    s.alb = mix(col, s.alb, wear * .55);
+    s.alb = mix(col, s.alb, wear * .5);
   }
   #endif
-  float gr = joint > 0. ? 1. - smoothstep(.012, .05 + fwidth(p.z), joint) : 0.; s.alb *= 1. - .72 * gr;
-  s.rough = vB.w * (.8 + .45 * w2.y) + .16 * pore + (fi.y - .5) * .1; s.coat = vK.x * (1. - .5 * pore); s.coatR = s.rough * .62;
-  s.h = (-.010 * pore + .0022 * (fi.x - .5) - .0016 * late - .03 * gr) * vK.y;
+  float gr = 1. - smoothstep(.01, .04 + fwidth(p.z), joint); s.alb *= 1. - .7 * gr;
+  s.rough = vB.w * (.8 + .4 * w2.y) + .14 * pore + (fi.y - .5) * .1; s.coat = vK.x * (1. - .5 * pore); s.coatR = s.rough * .62;
+  s.h = (-.009 * pore + .0018 * (fi.x - .5) - .0012 * late - .03 * gr) * vK.y;
 }
 
 void metalSurf(vec3 p, float seed, inout Surf s) {
@@ -218,7 +223,7 @@ void plainSurf(vec3 p, float seed, inout Surf s) {
   else if (kind > 2.5 && kind < 3.5) { vec2 q = abs(dFdx(p.y)) + abs(dFdy(p.y)) > 1e-7 ? p.xy : p.xz; vec2 w = q * 9.; float k = sin(w.x * PI) * sin(w.y * PI), fade = exp(-dot(fwidth(w), vec2(1.2))); s.alb *= 1. + .28 * k * fade; s.fuzz = .5; s.h = k * .004 * fade; } // 織物
   else if (kind > 3.5 && kind < 4.5) { float l = nz(p.yxz * vec3(1.9, .02, .02)).x; s.alb *= .82 + .3 * l; } // 紙の小口
   else if (kind > 4.5 && kind < 5.5) { vec4 r = vK.w < .5 ? vec4(0., .5, 1., .5) : vK.w < 1.5 ? vec4(0., 0., 1., .5) : vT.x < 1.5 ? vec4(.0, .0, .5, .5) : vec4(.5, .0, .5, .5); // 絵
-    vec2 q = vK.w < .5 ? vec2(vO.x, 1. - vO.z) : vO.xy; if (min(min(q.x, q.y), min(1. - q.x, 1. - q.y)) > .002) { vec2 u = vK.w < .5 ? vec2(q.x * .5, .5 + q.y * .5 * .698) : vK.w < 1.5 ? vec2(q.x, q.y * .5) : vT.x < 1.5 ? vec2(.5 + q.x * .25, .5 + q.y * .5) : vec2(.75 + q.x * .25, .5 + q.y * .25); s.alb = texture(tDecal, u).rgb * (.95 + .1 * a.x); } }
+    vec2 q = vK.w < .5 ? vec2(vO.x, 1. - vO.z) : vO.xy; if (vK.w > 2.5 && q.x > 0.) { s.alb = texture(tDecal, q).rgb * (.95 + .1 * a.x); s.h = (b.y - .5) * .006 * vK.y; return; } if (vK.w > 2.5) return; if (min(min(q.x, q.y), min(1. - q.x, 1. - q.y)) > .002) { vec2 u = vK.w < .5 ? vec2(q.x * .5, .5 + q.y * .5 * .698) : vK.w < 1.5 ? vec2(q.x, q.y * .5) : vT.x < 1.5 ? vec2(.5 + q.x * .25, .5 + q.y * .5) : vec2(.75 + q.x * .25, .5 + q.y * .25); s.alb = texture(tDecal, u).rgb * (.95 + .1 * a.x); } }
   else if (kind > 5.5 && kind < 6.5) { vec4 l = nz(p * .0045), k = nz(p * .06); s.alb *= .93 + .12 * l.x; s.h = (k.x * .05 + b.x * .02) * vK.y; } // 塗り壁
   else if (kind > 6.5) { s.alb *= .75 + .5 * b.x; } // 葉
 }
@@ -239,7 +244,7 @@ Surf surface() {
   #if defined(LITE) && CLS != 1
   s.alb = meanColor();
   #elif CLS == 0
-  woodSurf(vO, vT.y, s, 0.);
+  woodSurf(vO, vT.y, s);
   #elif CLS == 1
   metalSurf(vO, vT.y, s);
   #else
@@ -310,7 +315,7 @@ void main() {
   float ao = s.occ;
   #ifndef LITE
   ao *= sphereAO(P, Ng, self);
-  if (Ng.y > .5) { vec2 u = (P.xz - uDeskAO.xy) * uDeskAO.zw; ao *= texture(tDeskAO, u).r; }
+  if (Ng.y > .5) { vec2 u = (P.xz - uDeskAO.xy) * uDeskAO.zw; vec4 q = texture(tDeskAO, u); ao *= mix(1., q.r, 1. - smoothstep(.3, .9, abs(P.y - (1. - q.a) * 32.))); }
   #endif
   amb *= ao; lamp *= ao;
   vec3 ambient = amb * uDay + uLamp.rgb * lamp * uLamp.w;
@@ -365,10 +370,10 @@ void main() {
   #endif
   #endif
   #endif
-  #ifdef MIRROR
-  outColor = vec4(min(col, vec3(30.)), max(P.y, 0.));
+  #ifdef LITE
+  outColor = vec4(min(col, vec3(30.)), max(P.y, 0.)); // 高さは、机への映り込みのぼかしに使う
   #else
-  outColor = vec4(min(col, vec3(48.)), 1.);
+  outColor = vec4(min(col, vec3(48.)), gl_FragCoord.w); // w には奥行きの逆数を入れ、ピントのぼけに使う
   #endif
 }`);
 

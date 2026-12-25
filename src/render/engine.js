@@ -1,6 +1,6 @@
 // 実時間の描画エンジン
 import * as THREE from 'three';
-import { HEAD, VERT, FRAG, GLASS_FRAG, SKY_FRAG, DEPTH_VERT, DEPTH_FRAG } from './glsl.js';
+import { HEAD, VERT, FRAG, GLASS_FRAG, SKY_FRAG, DEPTH_VERT, DEPTH_FRAG, LIGHT } from './glsl.js';
 import { buildParts } from './parts.js';
 import { NAMES, TABLE, GLASS } from './materials.js';
 import { noiseVolume, colorTable, footprintTable, FOOT, GLASS_TINT } from './lut.js';
@@ -27,7 +27,7 @@ export class Engine {
     r.outputColorSpace = THREE.LinearSRGBColorSpace; r.toneMapping = THREE.NoToneMapping; r.autoClear = false; r.info.autoReset = false; r.setPixelRatio(1);
     this.dummy = new THREE.Camera(); this.dummy.matrixAutoUpdate = false;
     this.view = new THREE.PerspectiveCamera(30, 1, 2, 900);
-    this.day = 1; this.lampT = 293; this.time = 0;
+    this.day = 1; this.lampT = 293; this.time = 0; this.lightCode = LIGHT;
   }
 
   /** assets: { world, charts, day, lamp, probes, tape, decals } */
@@ -50,12 +50,12 @@ export class Engine {
   }
 
   // -------------------------------------------------------------- 共通の値
-  #uniforms({ day, lamp, probes, decals }) {
+  #uniforms({ day, lamp, light, probes, decals }) {
     const m = new Float32Array(64 * 4 * 4);
     NAMES.forEach((n, i) => { const t = TABLE[n]; m.set([...t.a, t.cls], i * 4); m.set([...t.b, t.rough], (64 + i) * 4); m.set([t.coat, t.bump, t.k[0], t.k[1]], (128 + i) * 4); });
     const noise = new THREE.Data3DTexture(noiseVolume(), 64, 64, 64); noise.format = THREE.RGBAFormat; noise.wrapS = noise.wrapT = noise.wrapR = THREE.RepeatWrapping; noise.minFilter = THREE.LinearMipmapLinearFilter; noise.magFilter = THREE.LinearFilter; noise.generateMipmaps = true; noise.needsUpdate = true;
     const [nx, ny, nz] = PROBES.size, pr = new THREE.Data3DTexture(probes, nx, ny, nz * 6); pr.format = THREE.RGBAFormat; pr.type = THREE.HalfFloatType; pr.minFilter = pr.magFilter = THREE.LinearFilter; pr.needsUpdate = true;
-    const nb = this.parts.idx.count; this.bodyData = new Float32Array(nb * 2 * 4); this.bodyX = new Float32Array(nb * 4);
+    const nb = (this.nb = this.parts.idx.count); this.bodyData = new Float32Array(nb * 2 * 4); this.bodyX = new Float32Array(nb * 4);
     for (let i = 0; i < nb; i++) { this.bodyData[(nb + i) * 4 + 3] = 1; this.bodyX[i * 4 + 3] = -1; }
     const sph = Array.from({ length: 14 }, () => new THREE.Vector4(0, -999, 0, 0.1)), sphC = Array.from({ length: 14 }, () => new THREE.Vector4());
     const lut = tex(colorTable(), 256, 4, THREE.RGBAFormat, THREE.FloatType);
@@ -64,13 +64,13 @@ export class Engine {
       uVP: { value: new M4() }, uClip: { value: new THREE.Vector4(0, 0, 0, 1) }, uEye: { value: new V3() }, uJit: { value: 0 },
       tMat: { value: tex(m, 64, 4, THREE.RGBAFormat, THREE.FloatType) }, tN: { value: noise }, tLut: { value: lut }, tDecal: { value: decals },
       tBody: { value: tex(this.bodyData, nb, 2, THREE.RGBAFormat, THREE.FloatType) }, tBodyX: { value: tex(this.bodyX, nb, 1, THREE.RGBAFormat, THREE.FloatType) },
-      tDay: { value: day }, tLampMap: { value: lamp }, uLmScale: { value: new THREE.Vector4(1, 1, 0, 0) },
+      tDay: { value: day }, tLampMap: { value: lamp }, uLmScale: { value: new THREE.Vector4(light.day, light.lamp, 0, 0) },
       tProbe: { value: pr }, uPrMin: { value: new V3(...PROBES.min) }, uPrStep: { value: new V3(...PROBES.step) }, uPrSize: { value: new V3(...PROBES.size) },
       uSunDir: { value: new V3(...SUN) }, uSunL: { value: new V3(...SUN_L) }, uSky: { value: new V3(...SKY_L) }, uDay: { value: 1 }, uLamp: { value: new THREE.Vector4(...LAMP_C, 0) }, uLampPos: { value: new V3(...this.world.marks.bulb) },
       uWin: { value: new THREE.Vector4(W.y0, W.z0, W.y1, W.z1) }, uWinM: { value: new THREE.Vector4(W.mz[0], W.mz[1], W.my, W.hz) }, uWinX: { value: W.x },
       uRoomA: { value: new THREE.Vector4(ROOM.x0, ROOM.y0, ROOM.z0, 0) }, uRoomB: { value: new THREE.Vector4(ROOM.x1, ROOM.y1, ROOM.z1, 0) }, uDesk: { value: new THREE.Vector4(DESK.w / 2, DESK.d / 2, 0, 0) },
       tEnv: { value: null }, uEnvX: { value: new THREE.Vector4(ENV.x0, ENV.dx, ENV.n, ENV.y) },
-      tSun0: { value: null }, tSun1: { value: null }, tSunZ: { value: null }, tSunD: { value: null }, uSunVP: { value: new M4() }, uSunDVP: { value: new M4() }, uSunSize: { value: new THREE.Vector4() },
+      tSun0: { value: null }, tSun1: { value: null }, tSunZ: { value: null }, tSunD: { value: null }, uSunVP: { value: new M4() }, uSunDVP: { value: new M4() }, uSunSize: { value: new THREE.Vector4() }, uSunX: { value: new THREE.Vector4() }, uSunY: { value: new THREE.Vector4() }, uSunDK: { value: new V3() },
       uSph: { value: sph }, uSphC: { value: sphC }, uSphN: { value: 14 },
       tDeskAO: { value: null }, uDeskAO: { value: new THREE.Vector4(-DESK.w / 2, -DESK.d / 2, 1 / DESK.w, 1 / DESK.d) },
       tMirror: { value: null }, uMirror: { value: new THREE.Vector4(1, 0, 0, 0) }, uMirrorVP: { value: new M4() },
@@ -78,8 +78,8 @@ export class Engine {
     this.defines = { SUN_RES: `${this.q.sun}.`, FLOOR: `${NAMES.indexOf('floor')}.`, DYE: `${NAMES.indexOf('paint')}.`, BOOK: `${NAMES.indexOf('book')}.`, LAMPI: `${LAMP_I}.` };
   }
 
-  material(frag, { cls = 2, dynamic = false, lite = false, mirror = false, ...rest } = {}) {
-    const defines = { ...this.defines, CLS: cls }; if (dynamic) defines.DYNAMIC = 1; if (lite) defines.LITE = 1; if (mirror) defines.MIRROR = 1;
+  material(frag, { cls = 2, dynamic = false, lite = false, ...rest } = {}) {
+    const defines = { ...this.defines, CLS: cls }; if (dynamic) defines.DYNAMIC = 1; if (lite) defines.LITE = 1;
     return new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: rest.vert ?? VERT, fragmentShader: frag, uniforms: { ...this.u, ...rest.uniforms }, defines, side: rest.side ?? THREE.FrontSide, transparent: !!rest.transparent, depthWrite: rest.depthWrite ?? true, blending: rest.transparent ? THREE.NormalBlending : THREE.NoBlending });
   }
 
@@ -109,8 +109,8 @@ export class Engine {
     for (const s of [scene, lite, shade, glass]) s.matrixWorldAutoUpdate = false;
     this.items = [];
     const cls = { wood: 0, metal: 1, plain: 2 }, cell = 36;
-    this.mats = {}; this.liteMats = {}; this.mirrorMats = {};
-    for (const k in cls) { this.mats[k] = this.material(FRAG, { cls: cls[k], side: THREE.DoubleSide }); this.liteMats[k] = this.material(FRAG, { cls: cls[k], lite: true, side: THREE.DoubleSide }); this.mirrorMats[k] = this.material(FRAG, { cls: cls[k], lite: true, mirror: true, side: THREE.DoubleSide }); }
+    this.mats = {}; this.liteMats = {};
+    for (const k in cls) { this.mats[k] = this.material(FRAG, { cls: cls[k] }); this.liteMats[k] = this.material(FRAG, { cls: cls[k], lite: true }); }
     this.skyMat = this.material(SKY_FRAG, { side: THREE.DoubleSide });
     this.depthMat = this.material(DEPTH_FRAG, { vert: DEPTH_VERT, side: THREE.DoubleSide });
     this.glassMat = this.material(GLASS_FRAG, { transparent: true, side: THREE.FrontSide });
@@ -139,7 +139,7 @@ export class Engine {
       const kind = name.split(':')[1], { g } = this.#mesh(attr, new THREE.BufferAttribute(Uint32Array.from(tri), 1));
       const add = (s, mat) => { const o = new THREE.Mesh(g, mat); o.frustumCulled = false; o.matrixAutoUpdate = false; s.add(o); };
       if (kind === 'glass') { add(this.dynGlass, this.material(GLASS_FRAG, { dynamic: true })); continue; } // ガラスの影は計算で描く
-      add(this.dynScene, this.material(FRAG, { cls: cls[kind], dynamic: true })); add(this.dynLite, this.material(FRAG, { cls: cls[kind], dynamic: true, lite: true, mirror: true })); add(this.dynShade, this.dynDepth);
+      add(this.dynScene, this.material(FRAG, { cls: cls[kind], dynamic: true })); add(this.dynLite, this.material(FRAG, { cls: cls[kind], dynamic: true, lite: true })); add(this.dynShade, this.dynDepth);
     }
     // 球の一覧(映り込み・接地影・集光に使う)
     this.spheres = []; this.dominoes = [];
@@ -190,6 +190,7 @@ export class Engine {
     const cx = (lo[0] + hi[0]) / 2, cy = (lo[1] + hi[1]) / 2, h = Math.max(hi[0] - lo[0], hi[1] - lo[1]) / 2 + 1; this.sunRange = [lo[2] - 2, hi[2] + 2];
     this.u.uSunVP.value.copy(this.#ortho(cx, cy, h, h, ...this.sunRange));
     this.u.uSunSize.value.set((2 * h) / this.q.sun, 2 * h, 0.62 / (2 * h), this.sunRange[1] - this.sunRange[0]);
+    const span = this.sunRange[1] - this.sunRange[0]; this.u.uSunX.value.set(x.x, x.y, x.z, (2 * h) / span); this.u.uSunY.value.set(y.x, y.y, y.z, 0); this.sunSpan = span;
     this.sun0 = this.#depthTarget(this.q.sun, this.q.sun, true); this.sun1 = this.#depthTarget(1024, 1024, true); this.sunZ = this.#depthTarget(1024, 1024, false); this.sunD = this.#depthTarget(this.q.sunD, this.q.sunD, true);
     this.u.tSun0.value = this.sun0.depthTexture; this.u.tSun1.value = this.sun1.depthTexture; this.u.tSunZ.value = this.sunZ.depthTexture; this.u.tSunD.value = this.sunD.depthTexture;
   }
@@ -201,6 +202,7 @@ export class Engine {
   renderSunDynamic(center, radius) {
     const { x, y } = this.#sunBasis(), n = this.q.sunD, h = Math.min(150, Math.max(24, radius)), s = (2 * h) / n; // 1 texel ごとに動かして影の縁の揺れを防ぐ
     const cx = Math.round(center.dot(x) / s) * s, cy = Math.round(center.dot(y) / s) * s;
+    this.u.uSunDK.value.set((2 * h) / this.sunSpan, 1 / n, 0);
     this.u.uSunDVP.value.copy(this.#ortho(cx, cy, h, h, ...this.sunRange));
     this.draw(this.dynShade, this.sunD, this.u.uSunDVP.value);
   }
@@ -210,14 +212,14 @@ export class Engine {
     const { nu, nv, np } = FOOT, t = new THREE.Data3DTexture(footprintTable(DOMINO), nu, nv, np); t.format = THREE.RedFormat; t.minFilter = t.magFilter = THREE.LinearFilter; t.unpackAlignment = 1; t.needsUpdate = true;
     const n = this.dominoes.length, g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0]), 3)); g.setIndex([0, 1, 2, 0, 2, 3]);
-    this.footA = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4); this.footB = new THREE.InstancedBufferAttribute(new Float32Array(n * 2), 2); g.setAttribute('iA', this.footA); g.setAttribute('iB', this.footB); g.instanceCount = n;
-    const mat = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { t: { value: t }, d: this.u.uDeskAO }, depthTest: false, depthWrite: false, transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.ZeroFactor, blendEquation: THREE.AddEquation, side: THREE.DoubleSide,
-      vertexShader: HEAD + `in vec3 position; in vec4 iA; in vec2 iB; uniform vec4 d; out vec3 c;
-        void main() { vec2 q = vec2(mix(${FOOT.u0}., ${FOOT.u1}., position.x), mix(-${FOOT.v1}., ${FOOT.v1}., position.y)); c = vec3(position.x, q.y / ${FOOT.v1}., iB.x); q *= iB.y;
+    this.footA = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4); this.footB = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3); g.setAttribute('iA', this.footA); g.setAttribute('iB', this.footB); g.instanceCount = n;
+    const mat = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { t: { value: t }, d: this.u.uDeskAO }, depthTest: false, depthWrite: false, transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.ZeroFactor, blendEquation: THREE.AddEquation, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor, blendEquationAlpha: THREE.MinEquation, side: THREE.DoubleSide,
+      vertexShader: HEAD + `in vec3 position; in vec4 iA; in vec3 iB; uniform vec4 d; out vec3 c; flat out float y;
+        void main() { vec2 q = vec2(mix(${FOOT.u0}., ${FOOT.u1}., position.x), mix(-${FOOT.v1}., ${FOOT.v1}., position.y)); c = vec3(position.x, q.y / ${FOOT.v1}., iB.x); y = 1. - iB.z / 32.; q *= iB.y;
         vec2 w = iA.xy + vec2(q.x * iA.z - q.y * iA.w, q.x * iA.w + q.y * iA.z); gl_Position = vec4((w - d.xy) * d.zw * 2. - 1., 0., 1.); }`,
-      fragmentShader: HEAD + `in vec3 c; uniform sampler3D t; out vec4 o; void main() { float a = texture(t, vec3(c.x, abs(c.y), (c.z * ${np - 1}. + .5) / ${np}.)).r; float e = smoothstep(0., .12, c.x) * smoothstep(1., .85, c.x) * smoothstep(1., .75, abs(c.y)); o = vec4(mix(1., a, e)); }` });
+      fragmentShader: HEAD + `in vec3 c; flat in float y; uniform sampler3D t; out vec4 o; void main() { float a = texture(t, vec3(c.x, abs(c.y), (c.z * ${np - 1}. + .5) / ${np}.)).r; float e = smoothstep(0., .12, c.x) * smoothstep(1., .85, c.x) * smoothstep(1., .75, abs(c.y)); o = vec4(vec3(mix(1., a, e)), y); }` });
     const mesh = new THREE.Mesh(g, mat); mesh.frustumCulled = false; this.footScene = new THREE.Scene(); this.footScene.add(mesh);
-    this.deskAO = new THREE.WebGLRenderTarget(1536, 544, { format: THREE.RedFormat, type: THREE.UnsignedByteType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }); this.u.tDeskAO.value = this.deskAO.texture;
+    this.deskAO = new THREE.WebGLRenderTarget(1536, 544, { format: THREE.RGBAFormat, type: THREE.UnsignedByteType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }); this.u.tDeskAO.value = this.deskAO.texture;
   }
   renderFootprints() {
     const D = this.bodyData, n = this.idx.count, A = this.footA.array, B = this.footB.array, rot = (q, k, v) => { const x = D[q], y = D[q + 1], z = D[q + 2], w = D[q + 3], tx = 2 * (y * v[2] - z * v[1]), ty = 2 * (z * v[0] - x * v[2]), tz = 2 * (x * v[1] - y * v[0]); return [v[0] + w * tx + y * tz - z * ty, v[1] + w * ty + z * tx - x * tz, v[2] + w * tz + x * ty - y * tx]; };
@@ -225,7 +227,7 @@ export class Engine {
       const q = (n + i) * 4, up = rot(q, 0, [0, 1, 0]), ex = rot(q, 0, [1, 0, 0]); let fx = up[0], fz = up[2]; const l = Math.hypot(fx, fz);
       if (l < 0.02) { fx = ex[0]; fz = ex[2]; } const m = 1 / (Math.hypot(fx, fz) || 1); fx *= m; fz *= m;
       const s = ex[0] * fx + ex[2] * fz >= 0 ? 1 : -1; // 倒れる側の下の角が床に残る
-      A.set([D[i * 4] - (up[0] * H) / 2 + (s * ex[0] * T) / 2, D[i * 4 + 2] - (up[2] * H) / 2 + (s * ex[2] * T) / 2, fx, fz], k * 4); B.set([Math.acos(Math.min(1, Math.max(0, up[1]))) / (Math.PI / 2), H / DOMINO[1]], k * 2);
+      A.set([D[i * 4] - (up[0] * H) / 2 + (s * ex[0] * T) / 2, D[i * 4 + 2] - (up[2] * H) / 2 + (s * ex[2] * T) / 2, fx, fz], k * 4); B.set([Math.acos(Math.min(1, Math.max(0, up[1]))) / (Math.PI / 2), H / DOMINO[1], Math.max(0, D[i * 4 + 1] - (up[1] * H) / 2 - (Math.abs(ex[1]) * T) / 2)], k * 3);
     });
     this.footA.needsUpdate = this.footB.needsUpdate = true;
     const { gl } = this; gl.setRenderTarget(this.deskAO); gl.setClearColor(0xffffff, 1); gl.clear(true, false, false); gl.setClearColor(0, 1); gl.render(this.footScene, this.dummy);
@@ -237,10 +239,11 @@ export class Engine {
     const mw = Math.max(8, Math.round(w * this.q.mirror)), mh = Math.max(8, Math.round(h * this.q.mirror)); if (this.mirrorRT.width !== mw || this.mirrorRT.height !== mh) this.mirrorRT.setSize(mw, mh);
     const flip = new M4().makeScale(1, -1, 1), vp = this.VP.clone().multiply(flip), eye = this.u.uEye.value.clone();
     this.u.uMirrorVP.value.copy(vp); this.u.uMirror.value.set(this.pxPerRad * this.q.mirror, 1 / mw, 1 / mh, 1); this.u.uEye.value.y *= -1; this.u.uClip.value.set(0, 1, 0, -0.02);
-    this.#swap('mirrorMats'); this.draw(this.lite, this.mirrorRT, vp); this.draw(this.dynLite, this.mirrorRT, null, false);
+    this.#sides(THREE.BackSide); this.draw(this.lite, this.mirrorRT, vp); this.draw(this.dynLite, this.mirrorRT, null, false); this.#sides(THREE.FrontSide);
     this.u.uClip.value.set(0, 0, 0, 1); this.u.uEye.value.copy(eye);
   }
-  #swap(name) { for (const it of this.items) if (it.lite && this[name][it.kind]) it.lite.material = this[name][it.kind]; }
+
+  #sides(side) { for (const s of [this.lite, this.dynLite]) for (const o of s.children) o.material.side = side; }
 
   // -------------------------------------------------------------- 映り込みの測定
   async captureEnv(step = async () => {}) {
@@ -258,7 +261,7 @@ export class Engine {
           c = vec4(sum / w, 1.); }` });
     const quad = new THREE.Scene(), g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3)); const qm = new THREE.Mesh(g, mat); qm.frustumCulled = false; quad.add(qm);
     const proj = new M4().makePerspective(-0.5, 0.5, 0.5, -0.5, 0.5, 900), tiles = [[0, 0, 256, 0], [256, 0, 128, 0.1], [384, 0, 64, 0.2], [448, 0, 64, 0.35], [384, 64, 64, 0.6], [448, 64, 64, 1]];
-    this.#swap('liteMats'); for (const it of this.items) if (it.lite) it.lite.visible = true;
+    for (const it of this.items) if (it.lite) it.lite.visible = true;
     const none = this.u.tEnv.value; this.u.tEnv.value = null; void none;
     for (let k = 0; k < ENV.n; k++) {
       const eye = new V3(ENV.x0 + ENV.dx * k, ENV.y, 8);

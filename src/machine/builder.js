@@ -92,10 +92,11 @@ export class Builder {
   look(part) { this.visuals.push(this.#visual(part, part.body ?? null)); return part; }
 
   wire(id, pts, r, opt = {}) {
-    const { mat = 'brass', visible = true, phys = true, ...rest } = opt;
+    const { mat = 'brass', visible = true, phys = true, trim = 0, ...rest } = opt; // trim: 見た目だけ、始まりをこの長さ(cm)切り詰める
     const flat = rnd(pts.flat());
     if (phys) this.wires.push({ id, r, pts: flat, ...rest });
-    if (visible) this.visuals.push({ kind: 'tube', r, pts: flat, mat, id });
+    let from = 0; for (let s = 0; s < trim; from++) s += Math.hypot(...[0, 1, 2].map((c) => pts[from + 1][c] - pts[from][c]));
+    if (visible) this.visuals.push({ kind: 'tube', r, pts: flat.slice(from * 3), mat, id });
   }
 
   joint(j) { this.joints.push(j); return j; }

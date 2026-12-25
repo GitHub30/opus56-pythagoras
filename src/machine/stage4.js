@@ -55,7 +55,7 @@ export function stage4(B, s3, land) {
 
   // --- 待機溝〜1 段目(左下がり) ---
   const xL = 71, xR = cx - 4.6;
-  const a0 = [pivot[0] + 0.6, floorAt(pivot[0] + 0.6), z], a1 = [xL + 1.6, floorAt(xL + 1.6), z];
+  const a0 = [pivot[0] + 1.15, floorAt(pivot[0] + 1.15), z], a1 = [xL + 1.6, floorAt(xL + 1.6), z];
   groove(B, a0, a1, { id: 'ramp1' });
   B.fixed({ kind: 'box', size: [0.4, 2.2, 3.0], round: 0.08, pos: [a0[0] + 0.2, a0[1] - 0.25, z], mat: 'wood', tone: 'cherry' });
   const n = 6, r = 0.8, lift = r / Math.cos(Math.atan2(0.68, 0.95));
@@ -68,11 +68,12 @@ export function stage4(B, s3, land) {
 
   // --- 2 段目(右下がり)、3 段目(左下がり) ---
   // 落ちてきた玉は 40° の急斜面で受ける。底が緩いと次の玉が上に乗って詰まってしまう
-  const drop = 3.0, sl = Math.tan(rad(5)), steep = rad(40), kx = 3.0;
+  // 縦穴の幅(壁から上段の端まで)は玉 1 個半。2 個並ぶ幅があると、玉どうしがアーチを組んで詰まる
+  const drop = 3.0, sl = Math.tan(rad(5)), steep = rad(40), shaft = 2.3, kx = shaft - 0.11;
   const knee = (x, y, dir) => [[x - dir * kx, y + kx * Math.tan(steep), z], [x, y, z]];
   const k1x = xL + 1.4, y2 = a1[1] - drop - 1.1, [b0, b1] = knee(k1x, y2, 1), b2 = [xR, y2 - (xR - k1x) * sl, z];
   groove(B, b0, b1, { id: 'ramp2' }); groove(B, b1, b2, { id: 'ramp2' });
-  const k2x = xR + 1.4, y3 = b2[1] - drop - 1.1, [c0, cm] = knee(k2x, y3, -1), c1 = [land.funnelX + 1.0, y3 - (k2x - land.funnelX - 1) * sl, z];
+  const k2x = xR + 0.2, y3 = b2[1] - drop - 1.1, [c0, cm] = knee(k2x, y3, -1), c1 = [land.funnelX + 1.0, y3 - (k2x - land.funnelX - 1) * sl, z];
   groove(B, c0, cm, { id: 'ramp3' }); groove(B, cm, c1, { id: 'ramp3' });
   // 折り返しの囲い
   const box = (x, y, dir, top) => {

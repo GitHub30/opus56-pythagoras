@@ -1,0 +1,24 @@
+// 素材ファイルの読み込み
+import * as THREE from 'three';
+import { Tape } from './tape/tape.js';
+
+const url = (n) => new URL(`assets/${n}`, document.baseURI).href;
+async function get(n) { const r = await fetch(url(n)); if (!r.ok) throw new Error(`${n} を読み込めない(${r.status})`); return r; }
+/** gzip で置いてあるファイルを広げる */
+async function unzip(n) { const r = await get(n); return new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(); }
+
+async function image(n, format, size) {
+  const blob = await (await get(n)).blob(), opt = { colorSpaceConversion: 'none', premultiplyAlpha: 'none' };
+  if (size) Object.assign(opt, { resizeWidth: size[0], resizeHeight: size[1], resizeQuality: 'medium' });
+  const bmp = await createImageBitmap(blob, opt), t = new THREE.Texture(bmp);
+  t.format = format; t.type = THREE.UnsignedByteType; t.colorSpace = THREE.NoColorSpace; t.flipY = false; t.generateMipmaps = false; t.minFilter = t.magFilter = THREE.LinearFilter; t.unpackAlignment = 1; t.needsUpdate = true;
+  return t;
+}
+
+export async function loadAssets(onStep = () => {}, { small = false } = {}) {
+  let done = 0; const jobs = [], add = (p) => { jobs.push(p.then((v) => { onStep(++done / jobs.length); return v; })); }, size = small ? [2048, 1024] : null;
+  add(get('world.json').then((r) => r.json())); add(unzip('charts.bin').then((b) => new Uint16Array(b))); add(unzip('motion.bin').then((b) => new Tape(b)));
+  add(unzip('probes.bin').then((b) => new Uint16Array(b))); add(get('light.json').then((r) => r.json())); add(image('day.webp', THREE.RGBAFormat, size)); add(image('lamp.webp', THREE.RedFormat, size));
+  const [world, charts, tape, probes, light, day, lamp] = await Promise.all(jobs);
+  return { world, charts, tape, probes, light, day, lamp };
+}

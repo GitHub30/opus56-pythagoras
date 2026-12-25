@@ -14,7 +14,7 @@ import { stage9 } from './stage9.js';
 export const DESK = { w: 232, d: 82, h: 3.6 };
 
 /** land: 赤い球の着地点, bars: 音板の配置, bowl: 皿の位置(いずれも走らせて求めた値) */
-export function assemble({ land, bars, bowl, dress } = {}) {
+export function assemble({ land, bars, bowl, dress, tune } = {}) {
   const B = new Builder();
   B.fixed({ kind: 'box', size: [DESK.w, DESK.h, DESK.d], round: 0.35, pos: [0, -DESK.h / 2, 0], mat: 'desk', id: 'desk' });
   const o = { B };
@@ -24,8 +24,8 @@ export function assemble({ land, bars, bowl, dress } = {}) {
   let extra = {};
   if (land) {
     o.s4 = stage4(B, o.s3, land);
-    o.s5 = stage5(B, o.s4, land);
-    o.s7 = stage7(B, o.s5);
+    o.s5 = stage5(B, o.s4, land, tune);
+    o.s7 = stage7(B, o.s5, tune);
     o.s8 = stage8(B, o.s7);
     o.s7.scrollX = o.s8.x + 17.5; o.s7.scrollY = o.s7.deck - 1.4; o.s7.scrollZ = o.s7.z + 7.4;
     if (bars) placeBars(B, o.s8.x, bars);

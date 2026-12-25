@@ -23,8 +23,8 @@ export function dress(B, o) {
   s1.tiesA.forEach((t, i) => {
     const d = Math.hypot(t.p[0] - hc[0], t.p[2] - hc[2]);
     if (d > 10 || i % 2) return;
-    const a = [hc[0] + ((t.p[0] - hc[0]) / d) * 0.9, t.p[1] - 0.1, hc[2] + ((t.p[2] - hc[2]) / d) * 0.9];
-    rod(a, t.p, 0.11); nut(a, V.sub(t.p, a), 0.26, 0.3);
+    const a = [hc[0] + ((t.p[0] - hc[0]) / d) * 0.9, t.p[1] - 2.1, hc[2] + ((t.p[2] - hc[2]) / d) * 0.9], e = V.mad(t.p, t.n, -0.12);
+    rod(a, e, 0.11); nut(a, V.sub(e, a), 0.26, 0.3);
   });
   const under = (t, x = t.p[0], z = t.p[2]) => post(B, x, z, t.p[1], { r: 0.17 });
   under(s1.tiesA[0]); under(s1.tiesA[2]);
@@ -76,10 +76,12 @@ export function dress(B, o) {
   look({ kind: 'cyl', r: 0.16, h: 2.4, pos: [pivot[0], pivot[1], s4.z - 1.6], rot: Q.axis(X, Math.PI / 2), mat: 'brass' });
   const cx = B.marks.cup[0], cy = B.marks.cup[1] - 1;
   beam([cx - pivot[0] + 3.4, 1.1, 1.1], [(cx + pivot[0]) / 2 + 1.7, cy + 3.3, zB], 'oak', { grain: 'x' });
-  beam([1.1, 1.1, 1.5], [cx, cy + 3.3, zB + 0.9], 'oak', { grain: 'z' });
+  beam([1.1, 1.1, 0.9], [cx, cy + 3.3, zB + 0.62], 'oak', { grain: 'x' });
   beam([cx - pivot[0] + 1.8, 0.9, 1.0], [(cx + pivot[0]) / 2 + 0.4, pivot[1] - 3.1, zB], 'oak', { grain: 'x' });
   beam([1.8, 0.8, 4.2], [cx, pivot[1] - 3.05, s4.z - 1.7], 'oak', { grain: 'z' });
-  beam([1.0, 0.8, 3.4], [s4.gateX + 2.4, pivot[1] - 0.86, s4.z - 1.7], 'oak', { grain: 'z', round: 0.06 });
+  // 天秤の受けを後ろで支える横木
+  beam([1.0, 0.5, 2.0], [s4.gateX + 2.4, pivot[1] - 0.475, s4.z - 2.26], 'oak', { grain: 'x', round: 0.06 });
+  beam([px[0] - px[1] + 2.6, 0.9, 0.9], [(px[0] + px[1]) / 2, pivot[1] - 0.475, zB], 'oak', { grain: 'x' });
 
   // ================================================================ 第 5 場面: 漏斗の台
   const F = B.visuals.find((v) => v.id === 'funnel'), P = F.profile, rim = P[P.length - 16] ?? 9.6;
@@ -94,7 +96,7 @@ export function dress(B, o) {
   void rim; ring(2.75, s5.bottom - 1.1, 0.13);
   // 樋を支える短い柱
   const ch = B.visuals.find((v) => v.id === 'chute'), chx = ch.pos[0] - 1.5;
-  beam([1.3, ch.pos[1] - 0.95, 1.3], [chx, (ch.pos[1] - 0.95) / 2, fz], 'maple', { grain: 'y' });
+  beam([1.3, ch.pos[1] - 0.7, 1.3], [chx, (ch.pos[1] - 0.7) / 2, fz], 'maple', { grain: 'y' });
   look({ kind: 'lathe', profile: [0, 0, 2.2, 0, 2.2, 0.5, 2.0, 0.7, 0, 0.7], pos: [chx, 0, fz], mat: 'wood', tone: 'walnut' });
 
   // ================================================================ 第 6 場面: 滑車の塔とバケツの糸
@@ -111,10 +113,10 @@ export function dress(B, o) {
   W({ kind: 'cyl', r: 0.55, h: 0.85, rot: Q.axis(X, Math.PI / 2), mat: 'brass' });
   for (let i = 0; i < spokes; i++) { const a = (i / spokes) * 2 * Math.PI, d = [Math.cos(a), Math.sin(a), 0]; W({ kind: 'cyl', r: 0.13, h: wheelR - 1.0, pos: V.mul(d, wheelR / 2 - 0.05), rot: Q.yTo(d), mat: 'brass' }); }
   // バケツの持ち手と、栓の先の環
-  const arc = []; for (let i = 0; i <= 20; i++) { const a = (i / 20) * Math.PI; arc.push(-Math.cos(a) * R, hgt / 2 - 0.3 + Math.sin(a) * 2.35, 0); }
+  const arc = []; for (let i = 0; i <= 20; i++) { const a = (i / 20) * Math.PI; arc.push(0, hgt / 2 - 0.3 + Math.sin(a) * 2.35, -Math.cos(a) * R); }
   look({ kind: 'tube', body: 'bucket', r: 0.075, pts: arc, mat: 'steel' });
-  for (const s of [-1, 1]) look({ kind: 'cyl', body: 'bucket', r: 0.2, h: 0.4, pos: [s * R, hgt / 2 - 0.3, 0], rot: Q.axis(Z, Math.PI / 2), mat: 'steel' });
-  const eye = []; for (let i = 0; i <= 20; i++) { const a = (i / 20) * 2 * Math.PI; eye.push(0.22 * Math.sin(a), 1.7 + 0.24 - 0.24 * Math.cos(a), 0); }
+  for (const s of [-1, 1]) look({ kind: 'cyl', body: 'bucket', r: 0.2, h: 0.4, pos: [0, hgt / 2 - 0.3, s * R], rot: Q.axis(X, Math.PI / 2), mat: 'steel' });
+  const eye = []; for (let i = 0; i <= 20; i++) { const a = (i / 20) * 2 * Math.PI; eye.push(0.22 * Math.sin(a), s7.stopH / 2 + 0.24 - 0.24 * Math.cos(a), 0); }
   look({ kind: 'tube', body: 'stopper', r: 0.05, pts: eye, mat: 'brass', closed: true });
   // 栓の通り道
   const st = B.bodies.find((b) => b.id === 'stopper');
@@ -123,11 +125,11 @@ export function dress(B, o) {
   // ================================================================ 第 7 場面: 橋とゆりかごの枠
   const { deck, z, yc, L, pivots, r } = s7, x0 = 23.4, x1 = 50.7;
   beam([x1 - x0, 1.1, 8.6], [(x0 + x1) / 2, deck - 0.55, z], 'cherry', { grain: 'x', round: 0.14 });
-  for (const x of [x0 + 2.2, x1 - 2.6]) {
+  for (const x of [x0 + 2.2, x1 - 7.4]) {
     for (const s of [-1, 1]) beam([1.5, deck - 1.1, 1.5], [x, (deck - 1.1) / 2, z + s * 2.9], 'cherry', { grain: 'y' });
     beam([1.2, 1.1, 5.8], [x, 5.4, z], 'cherry', { grain: 'z' }); beam([2.4, 0.9, 9.6], [x, 0.45, z], 'walnut', { grain: 'z' });
   }
-  beam([x1 - x0 - 4.8, 1.0, 1.0], [(x0 + x1) / 2 - 0.2, 5.4, z], 'cherry', { grain: 'x' });
+  beam([x1 - x0 - 9.6, 1.0, 1.0], [(x0 + x1) / 2 - 2.6, 5.4, z], 'cherry', { grain: 'x' });
   const hy = yc + L, fw = 3.6, fxa = pivots[4][0] - 6.6, fxb = x1 - 0.9;
   for (const s of [-1, 1]) {
     rod([fxa - 0.8, hy, z + s * fw], [fxb + 0.6, hy, z + s * fw], 0.24);
@@ -145,8 +147,8 @@ export function dress(B, o) {
   // ================================================================ 第 8 場面: ベル、溝、鉄琴の台
   const bell = B.marks.bell, bp = [bell[0] + 4.6, 0, bell[2] + 0.2];
   post(B, bp[0], bp[2], bell[1] + 5.2, { r: 0.22, foot: 1.4 });
-  wire([[bp[0], bell[1] + 5.0, bp[2]], [bp[0] - 0.4, bell[1] + 6.2, bp[2]], [bell[0] + 1.6, bell[1] + 6.4, bell[2]], [bell[0], bell[1] + 5.2, bell[2]], [bell[0], bell[1] + 1.9, bell[2]]], 0.2, 'brass');
-  nut([bell[0], bell[1] + 2.35, bell[2]], Y, 0.4, 0.35);
+  wire([[bp[0], bell[1] + 5.0, bp[2]], [bp[0] - 0.4, bell[1] + 6.2, bp[2]], [bell[0] + 1.6, bell[1] + 6.4, bell[2]], [bell[0], bell[1] + 5.2, bell[2]], [bell[0], bell[1] + 1.62, bell[2]]], 0.17, 'brass');
+  nut([bell[0], bell[1] + 1.86, bell[2]], Y, 0.36, 0.3);
   const tray = B.visuals.find((v) => v.id === 'tray');
   for (const s of [-1, 1]) { const zz = tray.pos[2] + s * 3.2, yy = tray.pos[1] - 0.95 - s * 3.2 * Math.tan(rad(9)); beam([1.4, yy, 1.4], [tray.pos[0], yy / 2, zz], 'maple', { grain: 'y' }); }
   beam([3.4, 0.9, 10], [tray.pos[0], 0.45, tray.pos[2]], 'walnut', { grain: 'z' });
@@ -182,6 +184,9 @@ export function dress(B, o) {
   wire([[cell[0], 2.3, cell[2] + 4.3], [cell[0], 1.0, cell[2] + 5.0], [cell[0] - 1.8, cr, cell[2] + 6.2], [cell[0] - 7, cr, cell[2] + 7.6], [bw[0] + 9.8, cr, bw[2] - 9.0], [bw[0] + 2.4, cr, bw[2] - 6.6], [bw[0] - 2.6, 0.5, bw[2] - 4.6], [bw[0] - 2.9, 1.9, bw[2] - 2.2]], cr, 'cord');
   const S = o.scroll, sw = S.w;
   look({ kind: 'cyl', r: 0.42, h: sw + 2.2, pos: [S.x, S.y, S.z], rot: Q.axis(Z, Math.PI / 2), mat: 'wood', tone: 'walnut', grain: 'y' });
+  // 落ちていく側の軸(両端に軸先)。姿勢は、ほどけた長さから決まる
+  look({ kind: 'cyl', body: '~roll', r: S.core - 0.06, h: sw + 1.0, rot: Q.axis(Z, Math.PI / 2), mat: 'wood', tone: 'walnut', grain: 'y' });
+  for (const s of [-1, 1]) look({ kind: 'lathe', body: '~roll', profile: [0, 0, 0.5, 0, 0.62, 0.12, 0.62, 0.62, 0.7, 0.72, 0.7, 0.86, 0.55, 0.98, 0, 1.02], pos: [s * (sw / 2 + 0.12), 0, 0], rot: Q.axis(Z, (-s * Math.PI) / 2), mat: 'wood', look: 'lacquerRed' });
   for (const s of [-1, 1]) {
     look({ kind: 'ball', r: 0.62, pos: [S.x + s * (sw / 2 + 1.25), S.y, S.z], mat: 'brass' });
     look({ kind: 'box', size: [0.55, 0.9, S.z - (z + 4.3) + 0.9], round: 0.08, pos: [S.x + s * (sw / 2 + 0.55), S.y + 0.75, (S.z + z + 4.3) / 2 + 0.1], mat: 'wood', tone: 'walnut', grain: 'z' });
