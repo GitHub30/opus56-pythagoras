@@ -67,7 +67,7 @@ export class Extras {
 
   // ------------------------------------------------------------ 糸と滑車
   #rope(world) {
-    const r = (this.R = world.ropes[0]); this.rope = new Net(this.e, NAMES.indexOf('thread'), this.e.idx.get('~world'), 6, 74, { materials: this.#mats({}) });
+    const r = (this.R = world.ropes[0]); this.rope = new Net(this.e, NAMES.indexOf('thread'), this.e.idx.get('~world'), 6, 74, { materials: this.#mats({}).slice(0, 2) }); // 糸は細く、太陽の見かけの大きさのほうが勝つので、影は落とさない
     this.ia = this.e.idx.get(r.a.body); this.ib = this.e.idx.get(r.b.body); this.len0 = 0;
   }
   #at(i, l) {

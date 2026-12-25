@@ -66,7 +66,7 @@ export class Player {
     if (f) { if (f.follow) for (let i = 0; i < 3; i++) f.at[i] = d.at[i] + f.off[i]; c = { ...f, at: [...f.at], aperture: clamp(f.dist * 0.0034, 0.1, 0.6) }; }
     else if (this.back) { const u = ease(clamp((performance.now() - this.back.p) / 900, 0, 1)), b = this.back.c; if (u >= 1) this.back = null; else { let da = (c.az - b.az) % (2 * Math.PI); if (da > Math.PI) da -= 2 * Math.PI; if (da < -Math.PI) da += 2 * Math.PI; c = { at: c.at.map((x, i) => mix(b.at[i], x, u)), az: b.az + da * u, el: mix(b.el, c.el, u), dist: Math.exp(mix(Math.log(b.dist), Math.log(c.dist), u)), fov: mix(b.fov, c.fov, u), aperture: mix(b.aperture, c.aperture, u) }; } }
     this.raw = c; Director.eye(c, this.tmp ??= [0, 0, 0]); this.eye.set(...this.tmp); this.target.set(...c.at);
-    const m = this.lit ? mood(t) : { day: 1, sunK: 1, ev: 0 }, focus = this.focusAt ? Math.max(4, this.depthOf(this.focusAt)) : c.dist;
+    const m = mood(t, this.lit), focus = this.focusAt ? Math.max(4, this.depthOf(this.focusAt)) : c.dist;
     return { cam: { eye: this.eye, target: this.target, fov: (2 / DEG) * Math.atan((Math.tan((c.fov * DEG) / 2) * H) / V.h), focus, aperture: c.aperture * this.look.aperture, shift: [V.sx, V.sy], ev: m.ev + this.look.ev }, m };
   }
   /** カメラの向きに沿った奥行き */

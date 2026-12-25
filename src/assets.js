@@ -16,12 +16,13 @@ async function image(n, format, size, mips = false) {
   if (size) Object.assign(opt, { resizeWidth: size[0], resizeHeight: size[1], resizeQuality: 'medium' });
   const bmp = await createImageBitmap(blob, opt), t = new THREE.Texture(bmp);
   t.format = format; t.type = THREE.UnsignedByteType; t.colorSpace = THREE.NoColorSpace; t.flipY = false; t.generateMipmaps = mips; t.minFilter = mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter; t.magFilter = THREE.LinearFilter; if (mips) t.anisotropy = 4; t.unpackAlignment = 1; t.needsUpdate = true;
+  t.onUpdate = () => { t.onUpdate = null; bmp.close(); }; // GPU へ渡し終えたら、元の絵は手放す
   return t;
 }
 
 export async function loadAssets(onStep = () => {}, { small = false } = {}) {
   let done = 0; const jobs = [], add = (p) => { jobs.push(p.then((v) => { onStep(++done / jobs.length); return v; })); }, size = small ? [2048, 1024] : null;
-  add(get('world.json').then((r) => r.json())); add(unzip('charts.bin').then((b) => new Uint16Array(b))); add(loadTape('motion.bin'));
+  add(get('world.json').then((r) => r.json())); add(Promise.all(['charts.bin', 'ranges.bin'].map(unzip)).then(([a, b]) => ({ rects: new Uint16Array(a), ranges: new Uint16Array(b) }))); add(loadTape('motion.bin'));
   add(unzip('probes.bin').then((b) => new Uint16Array(b))); add(get('light.json').then((r) => r.json())); add(image('day.webp', THREE.RGBAFormat, size)); add(image('lamp.webp', THREE.RedFormat, size));
   add(image('sun.webp', THREE.RedFormat, size)); add(image('desk.webp', THREE.RedFormat, small ? [2784, 984] : null, true));
   const [world, charts, tape, probes, light, day, lamp, sun, desk] = await Promise.all(jobs);

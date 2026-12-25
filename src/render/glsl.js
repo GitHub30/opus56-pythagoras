@@ -14,6 +14,8 @@ uniform mat4 uVP; uniform sampler2D tBody; uniform sampler2D tMat; uniform vec4 
 #ifdef DYNAMIC
 in float aB; uniform sampler2D tBodyX;
 flat out vec4 vX; out vec3 vL; flat out vec3 vC; flat out vec4 vQ; flat out vec2 vI;
+#else
+uniform sampler2D tRange; flat out vec4 vLo; flat out vec4 vSpan; // 焼き込んだ光の、区画ごとの範囲
 #endif
 out vec3 vP; centroid out vec3 vN; out vec3 vO; out vec2 vLm; // 法線は、輪郭の画素で面の外へはみ出さないように
 flat out vec4 vA; flat out vec4 vB; flat out vec4 vK; flat out vec3 vT; out float vClip;
@@ -26,6 +28,8 @@ void main() {
   vL = p; vC = t.xyz; vQ = q; p = qrot(q, p) + t.xyz; n = qrot(q, n); vX = texelFetch(tBodyX, ivec2(i, 0), 0);
   vec3 up = abs(vec3(q.x * q.y + q.z * q.w, .5 - q.x * q.x - q.z * q.z, q.y * q.z - q.x * q.w)); // 各軸の高さ成分の半分
   vI = vec2(aB, t.y - dot(up, vX.x * vec3(.162, 1., .5))); // 番号と、札のいちばん低い所の高さ
+  #else
+  int c = int(aM.w + .5) + 256 * int(aN.w * 127. + .5); vLo = texelFetch(tRange, ivec2(0, c), 0); vSpan = texelFetch(tRange, ivec2(1, c), 0);
   #endif
   vP = p; vN = n; vO = aO; vLm = aLm;
   int m = int(aM.x + .5);
@@ -61,7 +65,7 @@ uniform vec4 uRoomA, uRoomB, uDesk;
 uniform sampler2DShadow tSunS; uniform sampler2DShadow tSunD; uniform sampler2D tSunSZ; uniform sampler2D tSunDZ; // S: 静止物の影 D: 動くものの影
 uniform mat4 uSunSVP, uSunDVP; uniform vec3 uSunS, uSunD, uSunX, uSunY; // 地図の一辺(cm), 1 辺の画素数, 奥行きの幅(cm)
 uniform sampler2D tSunMap; uniform sampler2D tSunDesk;
-uniform vec4 uSph[14]; uniform vec4 uSphC[14]; uniform int uSphN;
+uniform vec4 uSph[14]; uniform vec4 uSphC[14]; uniform float uSphF[14]; uniform int uSphN;
 uniform vec4 uWin, uWinM; uniform float uWinX;
 uniform float uJit;
 
@@ -120,12 +124,12 @@ float softShadow(sampler2DShadow t, sampler2D tz, mat4 vp, vec3 S, vec3 o, vec2 
   mat2 m = mat2(cos(a), sin(a), -sin(a), cos(a));
   for (int i = 0; i < 6; i++) { vec2 d = m * DISK[i * 2] * r; vec2 q = texture(tz, c.xy + d).rg; float z = q.x + q.y / 255.; if (z < c.z + dot(d, k) - e - .3 / S.z) { zb += z; nb += 1.; } }
   if (nb < .5 && !sure) return 1.;
-  float w = nb > .5 ? (c.z - zb / nb) * S.z * .0048 : 0., n = max(w / S.x * S.y, 1.1); // 半影の半径(画素)
+  float w = nb > .5 ? (c.z - zb / nb) * S.z * .0048 : .16, n = max(w / S.x * S.y, 1.1); // 半影の半径(画素)。遮る物が見つからないときは、見落とすほど細い物(レールなど)とみて、広めにぼかす
   if (n < 2.6) m = mat2(1.); // 狭い半影は、画素ごとに回さなくても 12 点でなめらかにつながる
   float s = 0.; for (int i = 0; i < 12; i++) { vec2 d = m * DISK[i] * n / S.y; s += texture(t, vec3(c.xy + d, c.z + dot(d, k) - e)); }
   return s / 12.;
 }
-vec2 sunSlope(vec3 N, float ndl) { return clamp(vec2(dot(N, uSunX), dot(N, uSunY)) / max(ndl, .1), -6., 6.); }
+vec2 sunSlope(vec3 N, float ndl) { return clamp(vec2(dot(N, uSunX), dot(N, uSunY)) / max(ndl, .04), -18., 18.); }
 float staticShadow(vec3 P, vec3 N, float ndl) { return softShadow(tSunS, tSunSZ, uSunSVP, uSunS, P + N * .03, sunSlope(N, ndl), true); }
 float movingShadow(vec3 P, vec3 N, float ndl) { return softShadow(tSunD, tSunDZ, uSunDVP, uSunD, P + N * .03, sunSlope(N, ndl), false); }
 /** 1 点だけの粗い影 */
@@ -206,9 +210,9 @@ void woodSurf(vec3 p, float seed, inout Surf s) {
     s.alb = mix(col, s.alb, wear * .5);
   }
   #endif
-  float gr = (1. - smoothstep(.01, .04 + jw, joint)) * .06 / (.06 + jw); s.alb *= 1. - .75 * gr; // 板の継ぎ目
+  jw = max(jw, .004); float gr = clamp(.03 + .5 * jw - joint, 0., min(.06, jw)) / jw; s.alb *= 1. - .75 * gr; // 板の継ぎ目(幅 0.6mm の溝を、画素が覆う割合)
   s.rough = vB.w * (.8 + .4 * w2.y) + .14 * pore + (fi.y - .5) * .1; s.coat = vK.x * (1. - .5 * pore) * (1. - gr); s.coatR = s.rough * .62;
-  s.h = (-.009 * pore + .0018 * (fi.x - .5) - .0012 * late) * vK.y - .006 * gr * vK.y;
+  s.h = (-.009 * pore + .0018 * (fi.x - .5) - .0012 * late) * vK.y - .006 * gr * vK.y * sat(1.4 - jw * 12.);
 }
 
 void metalSurf(vec3 p, float seed, inout Surf s) {
@@ -274,6 +278,8 @@ export const FRAG = (HEAD + /* glsl */ `
 in vec3 vP; centroid in vec3 vN; in vec3 vO; in vec2 vLm; flat in vec4 vA; flat in vec4 vB; flat in vec4 vK; flat in vec3 vT; in float vClip;
 #ifdef DYNAMIC
 flat in vec4 vX; in vec3 vL; flat in vec3 vC; flat in vec2 vI; uniform sampler2D tBody; uniform sampler2D tBodyX;
+#else
+flat in vec4 vLo; flat in vec4 vSpan;
 #endif
 layout(location = 0) out vec4 outColor;
 uniform sampler2D tDay; uniform sampler2D tLampMap; uniform vec4 uLmScale; uniform sampler2D tDeskAO; uniform vec4 uDeskAO;
@@ -299,7 +305,7 @@ float dominoAO(vec3 P, vec3 N, int self) {
 vec4 mirrorSphere(vec3 P, vec3 R, float rough, float self) {
   float best = 1e9, cov = 0.; int hit = -1;
   for (int i = 0; i < uSphN; i++) {
-    if (abs(mod(uSphC[i].w, 20.) - self) < .5) continue;
+    if (P.y < uSphF[i] || abs(mod(uSphC[i].w, 20.) - self) < .5) continue; // 台に載っている球は、台より下からは見えない
     vec3 d = uSph[i].xyz - P; float r = uSph[i].w, b = dot(d, R); if (b < 0. || b > best) continue;
     float q = sqrt(max(dot(d, d) - b * b, 0.)), w = b * rough * rough * .9 + .01, k = 1. - smoothstep(r - w, r + w, q);
     if (k > .01) { best = b; hit = i; cov = k * min(1., r * r / (w * w)); }
@@ -342,7 +348,7 @@ void main() {
     #endif
   }
   #else
-  vec3 lm = texture(tDay, vLm).rgb; amb = lm * lm * lm * uLmScale.x; float ll = texture(tLampMap, vLm).r; lamp = ll * ll * ll * uLmScale.y;
+  vec3 lm = vLo.rgb + texture(tDay, vLm).rgb * vSpan.rgb; amb = lm * lm * lm * uLmScale.x; float ll = vLo.a + texture(tLampMap, vLm).r * vSpan.a; lamp = ll * ll * ll * uLmScale.y;
   #endif
   float ao = s.occ;
   #ifndef LITE
