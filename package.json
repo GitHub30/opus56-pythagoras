@@ -12,12 +12,11 @@
     "world": "node tools/build-world.mjs"
   },
   "devDependencies": {
+    "three-mesh-bvh": "^0.10.1",
     "vite": "^8.4.6"
   },
   "dependencies": {
     "@dimforge/rapier3d-deterministic-compat": "^0.21.0",
-    "three": "^0.188.0",
-    "three-gpu-pathtracer": "^0.0.31",
-    "three-mesh-bvh": "^0.10.1"
+    "three": "^0.188.0"
   }
 }

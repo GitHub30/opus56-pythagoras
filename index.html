@@ -2,9 +2,34 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ころん、ことん。</title>
-<style>html,body{height:100%;margin:0;background:#14100c;color:#e9dcc6;font-family:"Hiragino Mincho ProN","Yu Mincho",serif;display:grid;place-items:center}</style>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#17110c">
+<title>ころん、ことん。— 物理だけで動く、机の上の連鎖装置</title>
+<meta name="description" content="鋼球が転がり、ドミノが倒れ、鉄琴が鳴り、明かりがともる。物理の計算だけで最後まで動く、机の上の連鎖装置です。">
+<meta property="og:title" content="ころん、ことん。">
+<meta property="og:description" content="物理の計算だけで最後まで動く、机の上の連鎖装置。">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://github30.github.io/opus56-pythagoras/">
+<meta property="og:image" content="https://github30.github.io/opus56-pythagoras/assets/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/src/app/style.css">
 </head>
-<body><p>装置を組み立て中です。</p></body>
+<body>
+<canvas id="view" tabindex="0" role="img" aria-label="机の上の連鎖装置。鋼球が転がり、ドミノが倒れ、最後に電球がともる"></canvas>
+<main id="cover">
+  <picture><source media="(max-aspect-ratio: 1/1)" srcset="assets/cover-tall.webp"><img src="assets/cover-wide.webp" alt=""></picture>
+  <div class="shade"></div>
+  <h1 aria-label="ころん、ことん。"><span>ころん、</span><span>ことん。</span></h1>
+  <div class="foot">
+    <p class="lead">物理だけで動く、<br>机の上の連鎖装置</p>
+    <div id="load"><div class="rail"><i></i></div><p role="status">準備しています</p></div>
+    <div id="ready" hidden><button class="go" id="go">はじめる</button><button class="quiet" id="mute">音を出さずにはじめる</button></div>
+    <div id="fail" hidden><p></p><button class="go" onclick="location.reload()">もう一度読み込む</button></div>
+  </div>
+</main>
+<div id="hud" hidden></div>
+<noscript>この作品を見るには、JavaScript を有効にしてください。</noscript>
+<script type="module" src="/src/main.js"></script>
+</body>
 </html>

@@ -83,8 +83,9 @@ const ROLL = {
 };
 
 export class Sound {
-  constructor(tape) {
-    this.tape = tape; this.on = true; this.ctx = null; this.live = null;
+  constructor(tape) { this.on = true; this.ctx = null; this.live = null; this.setTape(tape); }
+  setTape(tape) {
+    this.tape = tape;
     // 鳴らす出来事の一覧。はじめの 0.1 秒は、置いた物が落ち着くだけの微小な接触なので鳴らさない
     const list = [{ t: 1000, v: 'pin', g: 0.14, x: -105, z: -20 }];
     for (const e of tape.events) {
@@ -108,28 +109,32 @@ export class Sound {
     for (const k in this.levels) { const a = this.levels[k]; for (let i = 1; i < n; i++) a[i] = Math.max(a[i], a[i - 1] * 0.8); } // 一瞬だけ離れた隙間で音が途切れないように
   }
 
-  /** 波形をすべて計算しておく(数百ミリ秒)。ctx は AudioContext か OfflineAudioContext */
-  prepare(ctx) {
-    this.ctx = ctx; const sr = ctx.sampleRate, buf = (a, ch = 1) => { const b = ctx.createBuffer(ch, (ch === 1 ? a : a[0]).length, sr); if (ch === 1) b.copyToChannel(a, 0); else a.forEach((x, i) => b.copyToChannel(x, i)); return b; };
+  /** 波形をすべて計算しておく。1 音色ごとに pause() で画面に手番を返す。AudioContext はまだ要らない */
+  async synth(sr = 48000, pause = async () => {}) {
+    const buf = (...ch) => { const b = new AudioBuffer({ length: ch[0].length, numberOfChannels: ch.length, sampleRate: sr }); ch.forEach((x, i) => b.copyToChannel(x, i)); return b; };
     this.bufs = {};
-    for (const [name, v] of Object.entries(VOICES)) this.bufs[name] = Array.from({ length: v.n ?? 1 }, (_, i) => buf(strikeWave(v, sr, 1 + ((v.n ?? 1) > 1 ? (i / (v.n - 1) - 0.5) * (v.spread ?? 0) : 0), 100 + i)));
+    for (const [name, v] of Object.entries(VOICES)) { const n = v.n ?? 1; this.bufs[name] = Array.from({ length: n }, (_, i) => buf(strikeWave(v, sr, 1 + (n > 1 ? (i / (n - 1) - 0.5) * (v.spread ?? 0) : 0), 100 + i))); await pause(); }
     // 音板: 両端が自由な棒の固有振動の比 1 : 2.756 : 5.404 : 8.933。長い棒(低い音)ほど長く響く
-    MELODY.forEach((name, i) => { const f = freq(name), q = 1500 / f; this.bufs[`bar${i}`] = [buf(strikeWave(V([1, 2.756, 5.404, 8.933].map((x) => x * f), [1, 0.34, 0.16, 0.06], [1.7 * q, 0.5 * q, 0.17 * q, 0.07 * q], 0.13, 1, 1), sr, 1, 300 + i))]; });
-    this.loops = Object.fromEntries(Object.entries(ROLL).map(([k, v], i) => [k, buf(rollWave(v.modes, sr, 2.3, v.density, 500 + i))]));
-    this.master = ctx.createGain(); this.master.gain.value = this.on ? 1 : 0;
+    for (const [i, name] of MELODY.entries()) { const f = freq(name), q = 1500 / f; this.bufs[`bar${i}`] = [buf(strikeWave(V([1, 2.756, 5.404, 8.933].map((x) => x * f), [1, 0.34, 0.16, 0.06], [1.7 * q, 0.5 * q, 0.17 * q, 0.07 * q], 0.13, 1, 1), sr, 1, 300 + i))]; if (i % 4 === 3) await pause(); }
+    this.loops = {}; for (const [i, [k, v]] of Object.entries(ROLL).entries()) { this.loops[k] = buf(rollWave(v.modes, sr, 2.3, v.density, 500 + i)); await pause(); }
+  }
+  /** 出口までの配線。ctx は AudioContext か OfflineAudioContext */
+  connect(ctx) {
+    this.ctx = ctx; this.master = ctx.createGain(); this.master.gain.value = this.on ? 1 : 0;
     const lim = ctx.createDynamicsCompressor(); lim.threshold.value = -9; lim.knee.value = 8; lim.ratio.value = 7; lim.attack.value = 0.002; lim.release.value = 0.16;
     const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 38; const out = ctx.createGain(); out.gain.value = 1.5;
-    this.wet = ctx.createConvolver(); this.wet.normalize = true; this.wet.buffer = buf(roomWave(sr), 2); const wg = ctx.createGain(); wg.gain.value = 1.1;
+    const ir = roomWave(ctx.sampleRate), room = new AudioBuffer({ length: ir[0].length, numberOfChannels: 2, sampleRate: ctx.sampleRate }); ir.forEach((x, i) => room.copyToChannel(x, i)); // 残響の波形だけは、出力と同じ標本化周波数でないと受けつけられない
+    this.wet = ctx.createConvolver(); this.wet.normalize = true; this.wet.buffer = room; const wg = ctx.createGain(); wg.gain.value = 1.1;
     this.mix = ctx.createGain(); this.mix.connect(this.master); this.wet.connect(wg).connect(this.master); this.master.connect(hp).connect(out).connect(lim).connect(ctx.destination);
   }
 
   setOn(on) { this.on = on; if (this.master) this.master.gain.setTargetAtTime(on ? 1 : 0, this.ctx.currentTime, 0.03); }
 
-  /** テープの時刻 t(ミリ秒)から、速さ rate で鳴らしはじめる。at はその瞬間の音声時計の時刻 */
-  play(t, rate, at = this.ctx.currentTime + 0.06) {
-    this.stop(); const { ctx } = this, dry = ctx.createGain(), wet = ctx.createGain(); dry.connect(this.mix); wet.connect(this.wet);
-    const L = (this.live = { t0: t, at, rate, dry, wet, i: this.list.findIndex((e) => e.t >= t - 0.5), step: Math.max(0, Math.ceil(t / this.every)), rolls: {} }); if (L.i < 0) L.i = this.list.length;
-    for (const k in this.loops) { const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(), p = ctx.createStereoPanner(); s.buffer = this.loops[k]; s.loop = true; f.type = 'lowpass'; f.Q.value = 0.3; f.frequency.value = ROLL[k].lo; g.gain.value = 0; s.connect(f).connect(g).connect(p); p.connect(dry); const w = ctx.createGain(); w.gain.value = 0.25; p.connect(w).connect(wet); s.start(at, 0.1); L.rolls[k] = { s, f, g, p }; }
+  /** テープの時刻 t(ミリ秒)から、速さ rate で鳴らしはじめる。at はその瞬間の音声時計の時刻。pitch は音の高さの倍率(スロー再生では低くなる) */
+  play(t, rate, { at = this.ctx.currentTime + 0.06, pitch = 1 } = {}) {
+    this.stop(); if (!this.ctx) return; const { ctx } = this, dry = ctx.createGain(), wet = ctx.createGain(); dry.connect(this.mix); wet.connect(this.wet);
+    const L = (this.live = { t0: t, at, rate, pitch, dry, wet, i: this.list.findIndex((e) => e.t >= t - 0.5), step: Math.max(0, Math.ceil(t / this.every)), rolls: {} }); if (L.i < 0) L.i = this.list.length;
+    for (const k in this.loops) { const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(), p = ctx.createStereoPanner(); s.buffer = this.loops[k]; s.loop = true; f.type = 'lowpass'; f.Q.value = 0.3; f.frequency.value = ROLL[k].lo; g.gain.value = 0; s.connect(f).connect(g).connect(p); p.connect(dry); const w = ctx.createGain(); w.gain.value = 0.25; p.connect(w).connect(wet); s.playbackRate.value = pitch; s.start(at, 0.1); L.rolls[k] = { s, f, g, p }; }
   }
   stop() {
     const L = this.live; if (!L) return; this.live = null; const now = this.ctx.currentTime;
@@ -139,7 +144,7 @@ export class Sound {
   update(pan, ahead = 0.28) {
     const L = this.live; if (!L) return; const { ctx } = this, until = L.t0 + (ctx.currentTime + ahead - L.at) * 1000 * L.rate, when = (t) => L.at + (t - L.t0) / 1000 / L.rate;
     for (; L.i < this.list.length && this.list[L.i].t < until; L.i++) {
-      const e = this.list[L.i], B = this.bufs[e.v], s = ctx.createBufferSource(), g = ctx.createGain(), p = ctx.createStereoPanner(), [lr, near] = pan(e.x, e.z); s.buffer = B[(Math.imul(L.i + 1, 2654435761) >>> 8) % B.length]; s.playbackRate.value = e.k ?? 1;
+      const e = this.list[L.i], B = this.bufs[e.v], s = ctx.createBufferSource(), g = ctx.createGain(), p = ctx.createStereoPanner(), [lr, near] = pan(e.x, e.z); s.buffer = B[(Math.imul(L.i + 1, 2654435761) >>> 8) % B.length]; s.playbackRate.value = (e.k ?? 1) * L.pitch;
       g.gain.value = e.g * (0.55 + 0.45 * near); p.pan.value = lr * 0.75; s.connect(g).connect(p); p.connect(L.dry); const w = ctx.createGain(); w.gain.value = (e.wet ?? 0.22) * (1.3 - 0.5 * near); p.connect(w).connect(L.wet); s.start(Math.max(ctx.currentTime, when(e.t)));
     }
     const N = this.levels.rail.length, hop = Math.max(1, Math.round(2 * L.rate)); // 20 ミリ秒ごとに、転がる音の大きさと高さを動かす

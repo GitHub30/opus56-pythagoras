@@ -44,9 +44,16 @@ export class Engine {
     await step('光を通しています');
     this.#sunTargets(); this.#footprints(); this.#mirror();
     this.post = new Post(this);
+    await this.compile(step);
     this.renderSunStatic();
     await step('映り込みを測っています');
     await this.captureEnv(step);
+  }
+
+  /** 使うシェーダーを先に用意しておく。対応していれば、画面を止めずに裏で同時に進む */
+  async compile(step) {
+    const list = [this.scene, this.dynScene, this.lite, this.dynLite, this.shade, this.dynShade, this.glass, this.dynGlass, this.extras.scene, this.extras.glass]; let done = 0;
+    await Promise.all(list.map(async (s) => { await this.gl.compileAsync(s, this.dummy); await step('光の道筋を確かめています', ++done / list.length); }));
   }
 
   // -------------------------------------------------------------- 共通の値
@@ -158,9 +165,10 @@ export class Engine {
         const s = v.size; this.bodyX.set([s[1], 0, 0, -1], i * 4); this.dominoes.push({ i, size: s });
       }
     }
-    this.tracks = []; for (const b of this.tape.bodies) this.tracks.push({ b, i: idx.get(b.id) });
-    this.wheel = idx.get('~wheel'); this.idx = idx;
+    this.wheel = idx.get('~wheel'); this.idx = idx; this.setTape(this.tape);
   }
+  /** 軌道テープを差し替える(重力を変えた実験) */
+  setTape(tape) { this.tape = tape; this.tracks = tape.bodies.map((b) => ({ b, i: this.idx.get(b.id) })); }
 
   /** t: ミリ秒(基準の重力での時刻) */
   setTime(t) {
@@ -276,18 +284,27 @@ export class Engine {
   }
 
   // -------------------------------------------------------------- 1 枚を描く
-  /** cam: { eye, target, up?, fov, focus, fstop } */
-  setCamera(cam, w, h, jitter = [0, 0]) {
-    const v = this.view; v.fov = cam.fov; v.aspect = w / h; v.near = 2; v.far = 900; v.position.copy(cam.eye); v.up.set(...(cam.up ?? [0, 1, 0])); v.lookAt(cam.target); v.updateProjectionMatrix(); v.updateMatrixWorld(true);
-    v.projectionMatrix.elements[8] += (2 * jitter[0]) / w; v.projectionMatrix.elements[9] += (2 * jitter[1]) / h;
-    this.VP = (this.VP ?? new M4()).multiplyMatrices(v.projectionMatrix, v.matrixWorldInverse); this.u.uEye.value.copy(cam.eye); this.pxPerRad = h / 2 / Math.tan((cam.fov * Math.PI) / 360); this.cam = cam;
+  /**
+   * cam: { eye, target, up?, fov, focus, aperture }
+   *   shift: 画面の中心をずらす量(-1〜1)。解説の板で隠れたぶん、見せたいものを見える側へ寄せる
+   *   lens:  レンズの口径の中のどこから撮るか(cm)。ピントの合う面は動かないので、重ねると本物のぼけになる
+   * opt.tile: { W, H, x, y } 大きな 1 枚のうち、左下 (x, y) から w × h だけを描く
+   */
+  setCamera(cam, w, h, { jitter = [0, 0], tile } = {}) {
+    const W = tile?.W ?? w, H = tile?.H ?? h, v = this.view; v.fov = cam.fov; v.aspect = W / H; v.near = 2; v.far = 900; v.position.copy(cam.eye); v.up.set(...(cam.up ?? [0, 1, 0])); v.lookAt(cam.target); v.updateProjectionMatrix();
+    const P = v.projectionMatrix.elements;
+    if (cam.shift) { P[8] -= cam.shift[0]; P[9] -= cam.shift[1]; }
+    if (cam.lens) { const [dx, dy] = cam.lens; v.translateX(dx); v.translateY(dy); P[8] -= (P[0] * dx) / cam.focus; P[9] -= (P[5] * dy) / cam.focus; }
+    if (tile) { const a = W / w, b = H / h; P[0] *= a; P[8] = P[8] * a - (W - 2 * tile.x - w) / w; P[5] *= b; P[9] = P[9] * b - (H - 2 * tile.y - h) / h; }
+    P[8] += (2 * jitter[0]) / w; P[9] += (2 * jitter[1]) / h; v.updateMatrixWorld(true);
+    this.VP = (this.VP ?? new M4()).multiplyMatrices(v.projectionMatrix, v.matrixWorldInverse); this.u.uEye.value.copy(v.position); this.pxPerRad = H / 2 / Math.tan((cam.fov * Math.PI) / 360); this.cam = cam;
     const fr = new THREE.Frustum().setFromProjectionMatrix(this.VP); for (const it of this.items) if (it.main) it.main.visible = fr.intersectsBox(it.box);
     const flip = new THREE.Frustum().setFromProjectionMatrix(this.VP.clone().multiply(new M4().makeScale(1, -1, 1))); this.flipVisible = this.items.map((it) => flip.intersectsBox(it.box) && it.box.max.y > 0);
   }
   render(cam, w, h, opt = {}) {
-    this.gl.info.reset(); this.setCamera(cam, w, h, opt.jitter);
+    this.gl.info.reset(); this.setCamera(cam, w, h, opt);
     this.u.uDay.value = this.day; this.u.uSunK.value = this.sunK; this.u.uJit.value = opt.noise ?? 0;
-    const dist = cam.eye.distanceTo(cam.target); this.renderSunDynamic(cam.target, dist * Math.tan((cam.fov * Math.PI) / 360) * Math.max(1, w / h) * 1.7 + 12);
+    const dist = cam.eye.distanceTo(cam.target); this.renderSunDynamic(cam.target, dist * Math.tan((cam.fov * Math.PI) / 360) * Math.max(1, opt.tile ? opt.tile.W / opt.tile.H : w / h) * 1.7 + 12);
     this.renderFootprints();
     if (this.q.mirror && cam.eye.y > 0) { this.items.forEach((it, i) => { if (it.lite) it.lite.visible = this.flipVisible[i]; }); this.renderMirror(w, h); this.VP.multiplyMatrices(this.view.projectionMatrix, this.view.matrixWorldInverse); this.u.uVP.value.copy(this.VP); } else this.u.uMirror.value.w = 0;
     const rt = this.post.target(w, h);
