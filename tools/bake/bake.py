@@ -1,4 +1,5 @@
-# 静止物の間接光を Cycles で焼き込む。  python bake.py <書き出し先> <層: sky|sun|lamp> <縮小率> <サンプル数>
+# 静止物の光を Cycles で焼き込む。  python bake.py <書き出し先> <層: sky|sun|lamp|direct> <縮小率> <サンプル数> [スレッド数]
+#   sky 空の光  sun 太陽の照り返し(間接光だけ)  lamp 電球  direct 太陽が直接見えている割合(0〜1)
 import bpy, json, sys, time, os
 import numpy as np
 from mathutils import Vector, Matrix
@@ -39,7 +40,11 @@ img = bpy.data.images.new('lm', W, H, float_buffer=True, alpha=True); img.colors
 mats = []
 def material(name, color, image):
     m = bpy.data.materials.new(name); m.use_nodes = True; nt = m.node_tree; nt.nodes.clear()
-    o = nt.nodes.new('ShaderNodeOutputMaterial'); b = nt.nodes.new('ShaderNodeBsdfDiffuse'); b.inputs[0].default_value = (*color, 1)
+    o = nt.nodes.new('ShaderNodeOutputMaterial'); b = nt.nodes.new('ShaderNodeBsdfDiffuse'); b.inputs[0].default_value = (*((1, 1, 1) if layer == 'direct' else color), 1)
+    if layer == 'direct':  # 面の向きを太陽の方向にそろえると、cosθ を含まない「見えている割合」がそのまま出る
+        g = nt.nodes.new('ShaderNodeCombineXYZ'); d = vec(L['SUN']).normalized()
+        for i in range(3): g.inputs[i].default_value = d[i]
+        nt.links.new(g.outputs[0], b.inputs['Normal'])
     nt.links.new(b.outputs[0], o.inputs[0]); t = nt.nodes.new('ShaderNodeTexImage'); t.image = image; nt.nodes.active = t; t.select = True
     return m
 for s in S['slots']:
@@ -56,15 +61,15 @@ if layer == 'sky':
     A = dy * dz; m = max(L['SKY_L']); a.color = [c / m for c in L['SKY_L']]; a.energy = m * A * np.pi  # 面光源: 放射輝度 = energy/(π A)
     o = bpy.data.objects.new('sky', a); sc.collection.objects.link(o)
     o.matrix_world = Matrix.Translation(vec([w['x'] - 7, 86.0, -32.0])) @ Vector((1, 0, 0)).to_track_quat('-Z', 'Y').to_matrix().to_4x4() @ Matrix.Identity(4)
-elif layer == 'sun':
-    a = bpy.data.lights.new('sun', 'SUN'); m = max(L['SUN_L']); a.color = [c / m for c in L['SUN_L']]; a.energy = m * np.pi; a.angle = 0.0093
+elif layer in ('sun', 'direct'):
+    a = bpy.data.lights.new('sun', 'SUN'); m = max(L['SUN_L']) if layer == 'sun' else 1; a.color = [c / m for c in L['SUN_L']] if layer == 'sun' else (1, 1, 1); a.energy = m * np.pi; a.angle = 0.0093
     o = bpy.data.objects.new('sun', a); sc.collection.objects.link(o); o.rotation_mode = 'QUATERNION'; o.rotation_quaternion = (-vec(L['SUN'])).to_track_quat('-Z', 'Y')
 else:
     a = bpy.data.lights.new('lamp', 'POINT'); a.shadow_soft_size = 1.1; a.color = (1, 1, 1); a.energy = L['LAMP_I'] * 4 * np.pi * np.pi / np.pi
     a.energy = L['LAMP_I'] * 4 * np.pi ** 2  # 点光源: 放射強度 I = energy/(4π²)
     o = bpy.data.objects.new('lamp', a); sc.collection.objects.link(o); o.location = vec(S['bulb'])
 
-flt = {'INDIRECT'} if layer == 'sun' else {'DIRECT', 'INDIRECT'}
+flt = {'INDIRECT'} if layer == 'sun' else {'DIRECT'} if layer == 'direct' else {'DIRECT', 'INDIRECT'}
 def bake(target, image, samples, margin):
     cy.samples = samples
     for x in bpy.data.objects: x.select_set(False)
@@ -73,8 +78,20 @@ def bake(target, image, samples, margin):
     px = np.empty(image.size[0] * image.size[1] * 4, 'f4'); image.pixels.foreach_get(px)
     return px.reshape(image.size[1], image.size[0], 4)
 
-t1 = time.time(); px = bake(ob, img, spp, 0); print(f'{layer}: 準備 {t1-t0:.0f}s 焼き込み {W}x{H} {spp}spp {time.time()-t1:.0f}s', flush=True)
+def visible(target, image):
+    """影ありを影なしで割って「見えている割合」にする(Cycles が法線の傾きに応じて入れる減光を打ち消す)"""
+    v = bake(target, image, spp, 0); a.use_shadow = False; full = bake(target, image, 4, 0); a.use_shadow = True
+    v[..., :3] = np.where(full[..., :1] > 0.02, v[..., :1] / np.maximum(full[..., :1], 0.02), 0); return v
+
+t1 = time.time(); px = visible(ob, img) if layer == 'direct' else bake(ob, img, spp, 0); print(f'{layer}: 準備 {t1-t0:.0f}s 焼き込み {W}x{H} {spp}spp {time.time()-t1:.0f}s', flush=True)
 np.save(f'{D}/{layer}.npy', px.astype('f2'))
+
+if layer == 'direct':  # 机の天板だけは、影の輪郭がよく見えるので専用の細かい地図にする
+    k = L['DESKMAP']; dw, dh = int(k['width'] * scale), int(k['height'] * scale); x, z = k['w'] / 2, k['d'] / 2
+    Id = bpy.data.images.new('desk', dw, dh, float_buffer=True, alpha=True); Id.colorspace_settings.name = 'Non-Color'
+    pl = mesh('deskmap', to(np.array([[-x, 0.004, -z], [x, 0.004, -z], [x, 0.004, z], [-x, 0.004, z]], 'f4')), None, np.array([[0, 1], [1, 1], [1, 0], [0, 0]], 'f4'), np.array([[0, 2, 1], [0, 3, 2]]), np.zeros(2, 'i4'), [material('d', (1, 1, 1), Id)])
+    for f in ('visible_diffuse', 'visible_glossy', 'visible_transmission', 'visible_volume_scatter', 'visible_shadow', 'visible_camera'): setattr(pl, f, False)
+    t2 = time.time(); np.save(f'{D}/desk.npy', visible(pl, Id).astype('f2')); print(f'direct: 机 {dw}x{dh} {time.time()-t2:.0f}s', flush=True); sys.exit(0)
 
 # --- 明るさの格子: 各点に 6 方向の極小の面を置き、その面が受ける光を測る ---
 pr = L['PROBES']; nx, ny, nz = pr['size']; n = nx * ny * nz

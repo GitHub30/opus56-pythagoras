@@ -13,9 +13,9 @@ in vec3 position; in vec4 aN; in vec2 aLm; in vec3 aO; in vec4 aM;
 uniform mat4 uVP; uniform sampler2D tBody; uniform sampler2D tMat; uniform vec4 uClip;
 #ifdef DYNAMIC
 in float aB; uniform sampler2D tBodyX;
-flat out vec4 vX; out vec3 vL; flat out vec3 vC; flat out vec4 vQ;
+flat out vec4 vX; out vec3 vL; flat out vec3 vC; flat out vec4 vQ; flat out vec2 vI;
 #endif
-out vec3 vP; out vec3 vN; out vec3 vO; out vec2 vLm;
+out vec3 vP; centroid out vec3 vN; out vec3 vO; out vec2 vLm; // 法線は、輪郭の画素で面の外へはみ出さないように
 flat out vec4 vA; flat out vec4 vB; flat out vec4 vK; flat out vec3 vT; out float vClip;
 vec3 qrot(vec4 q, vec3 v) { return v + 2. * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 void main() {
@@ -24,6 +24,8 @@ void main() {
   int i = int(aB + .5);
   vec4 t = texelFetch(tBody, ivec2(i, 0), 0), q = texelFetch(tBody, ivec2(i, 1), 0);
   vL = p; vC = t.xyz; vQ = q; p = qrot(q, p) + t.xyz; n = qrot(q, n); vX = texelFetch(tBodyX, ivec2(i, 0), 0);
+  vec3 up = abs(vec3(q.x * q.y + q.z * q.w, .5 - q.x * q.x - q.z * q.z, q.y * q.z - q.x * q.w)); // 各軸の高さ成分の半分
+  vI = vec2(aB, t.y - dot(up, vX.x * vec3(.162, 1., .5))); // 番号と、札のいちばん低い所の高さ
   #endif
   vP = p; vN = n; vO = aO; vLm = aLm;
   int m = int(aM.x + .5);
@@ -46,17 +48,19 @@ void main() {
   #endif
   gl_Position = uVP * vec4(p, 1.);
 }`;
-export const DEPTH_FRAG = HEAD + `layout(location = 0) out vec4 o; void main() { o = vec4(0.); }`;
+/** 奥行きを 8bit × 2 に分けて色にも書く(遮る物までの距離を調べるときに、比較なしで読むため) */
+export const DEPTH_FRAG = HEAD + `layout(location = 0) out vec4 o; void main() { float z = gl_FragCoord.z * 255., h = floor(z); o = vec4(h / 255., z - h, 0., 1.); }`;
 
 // ---------------------------------------------------------------- 光
 export const LIGHT = /* glsl */ `
 uniform vec3 uEye, uSunDir, uSunL, uLampPos; uniform vec4 uLamp; // xyz: 色 w: 強さ
-uniform float uDay;
+uniform float uDay, uSunK;
 uniform sampler3D tProbe; uniform vec3 uPrMin, uPrStep, uPrSize;
 uniform sampler2D tEnv; uniform vec4 uEnvX; // 起点, 間隔, 個数, 高さ
 uniform vec4 uRoomA, uRoomB, uDesk;
-uniform sampler2DShadow tSun0; uniform sampler2DShadow tSun1; uniform sampler2D tSunZ; uniform sampler2DShadow tSunD;
-uniform mat4 uSunVP, uSunDVP; uniform vec4 uSunSize, uSunX, uSunY; uniform vec3 uSunDK; // 1 texel の大きさ(cm) ×3, 奥行き(cm)
+uniform sampler2DShadow tSunS; uniform sampler2DShadow tSunD; uniform sampler2D tSunSZ; uniform sampler2D tSunDZ; // S: 静止物の影 D: 動くものの影
+uniform mat4 uSunSVP, uSunDVP; uniform vec3 uSunS, uSunD, uSunX, uSunY; // 地図の一辺(cm), 1 辺の画素数, 奥行きの幅(cm)
+uniform sampler2D tSunMap; uniform sampler2D tSunDesk;
 uniform vec4 uSph[14]; uniform vec4 uSphC[14]; uniform int uSphN;
 uniform vec4 uWin, uWinM; uniform float uWinX;
 uniform float uJit;
@@ -108,41 +112,47 @@ float window(vec3 P) {
   return a.x * a.y * (1. - m1) * (1. - m2) * (1. - m3);
 }
 const vec2 DISK[12] = vec2[12](vec2(-.326,-.406),vec2(-.840,-.074),vec2(-.696,.457),vec2(-.203,.621),vec2(.962,-.195),vec2(.473,-.480),vec2(.519,.767),vec2(.185,-.893),vec2(.507,.064),vec2(.896,.412),vec2(-.322,-.933),vec2(-.792,-.598));
-/** g: 面の傾きによる深さの変化。面と平行にずらして比べるので、広くぼかしても縞が出ない */
-float pcf(sampler2DShadow t, vec3 c, float r, mat2 m, vec2 g) { float s = 0.; for (int i = 0; i < 12; i++) { vec2 d = m * DISK[i] * r; s += texture(t, vec3(c.xy + d, c.z + dot(d, g))); } return s / 12.; }
-
-/** 太陽の影。遮る物までの距離に比例して輪郭がやわらぐ */
-float sunShadow(vec3 P, vec3 N, float ndl) {
-  vec2 g = clamp(vec2(dot(N, uSunX.xyz), dot(N, uSunY.xyz)) / max(ndl, .1), -6., 6.); vec3 o = P + N * .03;
-  float a = 6.2831853 * ign(gl_FragCoord.xy); mat2 m = mat2(cos(a), sin(a), -sin(a), cos(a));
-  vec3 c = (uSunVP * vec4(o, 1.)).xyz * .5 + .5; float s = 1.;
-  if (all(greaterThan(c.xy, vec2(.001))) && all(lessThan(c.xy, vec2(.999)))) {
-    vec2 k = g * uSunX.w; float zb = 0., nb = 0., e = (abs(k.x) + abs(k.y)) / 1024. + .0004;
-    for (int i = 0; i < 6; i++) { vec2 d = m * DISK[i * 2] * uSunSize.z; float z = texture(tSunZ, c.xy + d).r; if (z < c.z + dot(d, k) - e) { zb += z; nb += 1.; } }
-    float w = nb > 0. ? (c.z - zb / nb) * uSunSize.w * .0062 : 0., tx = uSunSize.x; // 半影の半径と 1 画素の大きさ(cm)
-    s = w < tx * 7. ? pcf(tSun0, vec3(c.xy, c.z - e * 1024. / SUN_RES), max(w / tx, 1.2) / SUN_RES, m, k) : pcf(tSun1, vec3(c.xy, c.z - e), (w / tx) / SUN_RES, m, k);
-  }
-  vec3 d = (uSunDVP * vec4(o, 1.)).xyz * .5 + .5;
-  if (all(greaterThan(d.xy, vec2(.002))) && all(lessThan(d.xy, vec2(.998)))) { vec2 k = g * uSunDK.x; s *= pcf(tSunD, vec3(d.xy, d.z - (abs(k.x) + abs(k.y)) * uSunDK.y - .0002), 1.8 * uSunDK.y, m, k); }
-  return s;
+/** 影の地図を引く。遮る物を探し、そこまでの距離に比例した幅の半影をつける(太陽の見かけの半径 0.265°)。
+    g は面の傾きによる深さの変化。面と平行にずらして比べるので、ぼかしても縞が出ない */
+float softShadow(sampler2DShadow t, sampler2D tz, mat4 vp, vec3 S, vec3 o, vec2 g, bool sure) {
+  vec3 c = (vp * vec4(o, 1.)).xyz * .5 + .5; if (any(lessThan(c.xy, vec2(.002))) || any(greaterThan(c.xy, vec2(.998)))) return 1.;
+  vec2 k = g * S.x / S.z; float e = (abs(k.x) + abs(k.y)) / S.y + .06 / S.z, a = 6.2831853 * ign(gl_FragCoord.xy), r = .34 / S.x, zb = 0., nb = 0.;
+  mat2 m = mat2(cos(a), sin(a), -sin(a), cos(a));
+  for (int i = 0; i < 6; i++) { vec2 d = m * DISK[i * 2] * r; vec2 q = texture(tz, c.xy + d).rg; float z = q.x + q.y / 255.; if (z < c.z + dot(d, k) - e - .3 / S.z) { zb += z; nb += 1.; } }
+  if (nb < .5 && !sure) return 1.;
+  float w = nb > .5 ? (c.z - zb / nb) * S.z * .0048 : 0., n = max(w / S.x * S.y, 1.1); // 半影の半径(画素)
+  if (n < 2.6) m = mat2(1.); // 狭い半影は、画素ごとに回さなくても 12 点でなめらかにつながる
+  float s = 0.; for (int i = 0; i < 12; i++) { vec2 d = m * DISK[i] * n / S.y; s += texture(t, vec3(c.xy + d, c.z + dot(d, k) - e)); }
+  return s / 12.;
+}
+vec2 sunSlope(vec3 N, float ndl) { return clamp(vec2(dot(N, uSunX), dot(N, uSunY)) / max(ndl, .1), -6., 6.); }
+float staticShadow(vec3 P, vec3 N, float ndl) { return softShadow(tSunS, tSunSZ, uSunSVP, uSunS, P + N * .03, sunSlope(N, ndl), true); }
+float movingShadow(vec3 P, vec3 N, float ndl) { return softShadow(tSunD, tSunDZ, uSunDVP, uSunD, P + N * .03, sunSlope(N, ndl), false); }
+/** 1 点だけの粗い影 */
+float roughShadow(vec3 P) { vec3 c = (uSunSVP * vec4(P, 1.)).xyz * .5 + .5; return any(lessThan(c.xy, vec2(.002))) || any(greaterThan(c.xy, vec2(.998))) ? 1. : texture(tSunS, vec3(c.xy, c.z - .0016)); }
+/** 静止物: 太陽が見えている割合は、焼き込んだ地図から */
+float bakedSun(vec3 P, vec3 N, vec2 lm) {
+  float a = texture(tSunMap, lm).r, b = texture(tSunDesk, P.xz / (2. * uDesk.xy) + .5).r;
+  return N.y > .999 && abs(P.y) < .02 && abs(P.x) < uDesk.x - .5 && abs(P.z) < uDesk.y - .5 ? b : a;
 }
 
-/** 球: 光をさえぎる量(厳密解)と、ガラス玉が集める光 */
+/** 球: 光をさえぎる量(厳密解) */
 float sphereAO(vec3 P, vec3 N, float skip) {
   float ao = 1.;
   for (int i = 0; i < uSphN; i++) { vec3 d = uSph[i].xyz - P; float r = uSph[i].w, l2 = dot(d, d); if (l2 > 40. * r * r || abs(mod(uSphC[i].w, 20.) - skip) < .5) continue; float l = sqrt(l2); ao *= 1. - sat(dot(N, d) / l * r * r / l2) * .92; }
   return ao;
 }
-vec3 glassLight(vec3 P, float skip) {
+/** 球が太陽をさえぎる影(半影の幅は距離から厳密に決まる)と、ガラス玉が集める光 */
+vec3 ballLight(vec3 P, float skip) {
   vec3 t = vec3(1.);
   for (int i = 0; i < uSphN; i++) {
-    if (uSphC[i].w < 39.5 || abs(uSphC[i].w - 40. - skip) < .5) continue;
-    vec3 d = uSph[i].xyz - P; float r = uSph[i].w, k = dot(d, uSunDir); if (k < 0. || k > r * 14.) continue;
-    float q = length(d - uSunDir * k) / r; if (q > 1.12) continue;
-    // 屈折率 1.5 の球は、中心から 1.5r の所に光を集める
-    float f = 1.5 * r, w = clamp(abs(k - f) / f, .09, 1.) , rim = 1. - smoothstep(.9, 1.06, q);
-    float c = exp(-q * q / (w * w * .55)) / (w * w * .55 + .06) * .42;
-    t *= mix(vec3(1.), uSphC[i].rgb * (.12 + c * .8), rim);
+    if (abs(mod(uSphC[i].w, 20.) - skip) < .5) continue;
+    vec3 d = uSph[i].xyz - P; float r = uSph[i].w, k = dot(d, uSunDir); if (k < 0.) continue;
+    float q = length(d - uSunDir * k), h = k * .00465 + .006; if (q > r + h) continue;
+    float rim = 1. - smoothstep(r - h, r + h, q); if (uSphC[i].w < 39.5) { t *= 1. - rim; continue; }
+    // 屈折率 1.5 の球は、中心から 1.5r の所に光を集め、その先では広がって薄くなる
+    float f = 1.5 * r, w = clamp(abs(k - f) / f, .09, 7.), x = q / r, c = exp(-x * x / (w * w * .55)) / (w * w * .55 + .06) * .42;
+    t *= mix(vec3(1.), uSphC[i].rgb * (.06 + c * .85), rim);
   }
   return t;
 }
@@ -170,7 +180,7 @@ vec4 sn(vec3 p) { vec3 i = floor(p), f = p - i; f = f * f * (3. - 2. * f); retur
 
 /** 木: 幹の芯のまわりに重なる年輪を、部品の形で切り出したときに見える模様をそのまま計算する */
 void woodSurf(vec3 p, float seed, inout Surf s) {
-  float m = vT.z, joint = 1e3; bool desk = m < .5, board = desk || abs(m - FLOOR) < .5;
+  float m = vT.z, joint = 1e3, jw = fwidth(p.z); bool desk = m < .5, board = desk || abs(m - FLOOR) < .5;
   if (board) { // 机と床は板を継いで作る
     float w = desk ? 13.6 : 14., q = p.z / w, i = floor(q), h = h11(i + 3.7); joint = (.5 - abs(q - i - .5)) * w;
     p.x += h * 61.; p.y += 2.5 + h * 6.; p.z = (q - i - .5) * w * (h > .5 ? 1. : -1.) + (h11(i + 9.1) - .5) * 9.; seed += h;
@@ -181,7 +191,7 @@ void woodSurf(vec3 p, float seed, inout Surf s) {
   vec2 c = p.yz + (w1.xy - .5) * 2.3 + (w2.xy - .5) * .42; float r = length(c) + p.x * .011;
   r = r / vK.z + (sn(vec3(r * .55, seed * 61., 3.)).x - .5) * 1.5 + (w3.x - .5) * .16; // 年ごとの育ちの差
   float fw = fwidth(r), f = fract(r), ring = floor(r);
-  float late = f * f * (1.5 - .5 * f) * (1. - smoothstep(1. - max(.05, fw * 1.2), 1., f)); late = mix(late, .3, smoothstep(.22, .75, fw)) * (.62 + .7 * h11(ring + seed * 91.));
+  float late = f * f * (1.5 - .5 * f) * (1. - smoothstep(1. - max(.05, fw * 1.2), 1., f)); late = mix(late, .3, smoothstep(.22, .75, fw)) * (.4 + 1.05 * h11(ring + seed * 91.));
   vec4 st = nz(p * vec3(.0055, .13, .13) + seed), fi = nz(p * vec3(.016, .62, .62) + seed * 2.3), po = nz(p * vec3(.040, 1.05, 1.05) + seed * 5.1);
   float open = desk ? .45 : 1., pore = smoothstep(.68, .82, po.x) * (.3 + .7 * late) * vK.w * open;
   float t = sat(late * .78 + (st.x - .5) * .42 + (fi.x - .5) * .26 + (w1.z - .5) * .42 + .06);
@@ -196,9 +206,9 @@ void woodSurf(vec3 p, float seed, inout Surf s) {
     s.alb = mix(col, s.alb, wear * .5);
   }
   #endif
-  float gr = 1. - smoothstep(.01, .04 + fwidth(p.z), joint); s.alb *= 1. - .7 * gr;
-  s.rough = vB.w * (.8 + .4 * w2.y) + .14 * pore + (fi.y - .5) * .1; s.coat = vK.x * (1. - .5 * pore); s.coatR = s.rough * .62;
-  s.h = (-.009 * pore + .0018 * (fi.x - .5) - .0012 * late - .03 * gr) * vK.y;
+  float gr = (1. - smoothstep(.01, .04 + jw, joint)) * .06 / (.06 + jw); s.alb *= 1. - .75 * gr; // 板の継ぎ目
+  s.rough = vB.w * (.8 + .4 * w2.y) + .14 * pore + (fi.y - .5) * .1; s.coat = vK.x * (1. - .5 * pore) * (1. - gr); s.coatR = s.rough * .62;
+  s.h = (-.009 * pore + .0018 * (fi.x - .5) - .0012 * late) * vK.y - .006 * gr * vK.y;
 }
 
 void metalSurf(vec3 p, float seed, inout Surf s) {
@@ -219,7 +229,7 @@ void plainSurf(vec3 p, float seed, inout Surf s) {
   if (abs(vT.z - BOOK) < .5) { base = texture(tLut, vec2((vT.x + .5) / 256., .875)).rgb; low = base * .72; }
   s.alb = mix(base, low, sat(a.x * .8 + (b.x - .5) * .5)); s.rough = vB.w; s.coat = vK.x; s.coatR = .1 + .25 * a.y * vB.w; s.h = (b.y - .5) * .006 * vK.y;
   if (kind > .5 && kind < 1.5) { vec4 f = nz(p * vec3(.8, 1.1, .9)), g = nz(p * .33); s.fuzz = 1.; s.alb *= .62 + .55 * f.x + .3 * (g.x - .5); s.h = (f.y * .02 + g.y * .03) * vK.y; } // フェルト・絨毯
-  else if (kind > 1.5 && kind < 2.5) { float t = sin((p.x * 26. + atan(p.z, p.y) * 2.)); s.alb *= .72 + .3 * t; s.fuzz = .6; } // 糸
+  else if (kind > 1.5 && kind < 2.5) { float fw = fwidth(p.x) * 26., t = sin(p.x * 26. + atan(p.z, p.y) * 2.) * exp(-fw * fw * .4); s.alb *= .72 + .3 * t; s.fuzz = .6; } // 糸
   else if (kind > 2.5 && kind < 3.5) { vec2 q = abs(dFdx(p.y)) + abs(dFdy(p.y)) > 1e-7 ? p.xy : p.xz; vec2 w = q * 9.; float k = sin(w.x * PI) * sin(w.y * PI), fade = exp(-dot(fwidth(w), vec2(1.2))); s.alb *= 1. + .28 * k * fade; s.fuzz = .5; s.h = k * .004 * fade; } // 織物
   else if (kind > 3.5 && kind < 4.5) { float l = nz(p.yxz * vec3(1.9, .02, .02)).x; s.alb *= .82 + .3 * l; } // 紙の小口
   else if (kind > 4.5 && kind < 5.5) { vec4 r = vK.w < .5 ? vec4(0., .5, 1., .5) : vK.w < 1.5 ? vec4(0., 0., 1., .5) : vT.x < 1.5 ? vec4(.0, .0, .5, .5) : vec4(.5, .0, .5, .5); // 絵
@@ -261,24 +271,45 @@ vec3 bump(vec3 P, vec3 N, float h) {
 
 // ---------------------------------------------------------------- 不透明なものすべて
 export const FRAG = (HEAD + /* glsl */ `
-in vec3 vP; in vec3 vN; in vec3 vO; in vec2 vLm; flat in vec4 vA; flat in vec4 vB; flat in vec4 vK; flat in vec3 vT; in float vClip;
+in vec3 vP; centroid in vec3 vN; in vec3 vO; in vec2 vLm; flat in vec4 vA; flat in vec4 vB; flat in vec4 vK; flat in vec3 vT; in float vClip;
 #ifdef DYNAMIC
-flat in vec4 vX; in vec3 vL; flat in vec3 vC;
+flat in vec4 vX; in vec3 vL; flat in vec3 vC; flat in vec2 vI; uniform sampler2D tBody; uniform sampler2D tBodyX;
 #endif
 layout(location = 0) out vec4 outColor;
 uniform sampler2D tDay; uniform sampler2D tLampMap; uniform vec4 uLmScale; uniform sampler2D tDeskAO; uniform vec4 uDeskAO;
 uniform sampler2D tMirror; uniform vec4 uMirror; uniform mat4 uMirrorVP;
 ` + LIGHT + SURFACE + /* glsl */ `
+#if defined(DYNAMIC) && !defined(LITE)
+vec3 qrot(vec4 q, vec3 v) { return v + 2. * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+/** 列の前後の札にさえぎられる空の割合。札を「近い点のほうへ寄せた板」とみなした形態係数 */
+float dominoAO(vec3 P, vec3 N, int self) {
+  float ao = 1.;
+  for (int k = 0; k < 4; k++) {
+    int j = self + (k < 2 ? k - 2 : k - 1); float H = texelFetch(tBodyX, ivec2(j, 0), 0).x; if (H <= 0.) continue;
+    vec3 c = texelFetch(tBody, ivec2(j, 0), 0).xyz - P; if (dot(c, c) > 6. * H * H) continue;
+    vec4 q = texelFetch(tBody, ivec2(j, 1), 0); vec3 h = H * vec3(.081, .5, .25), l = qrot(vec4(-q.xyz, q.w), -c), d = clamp(l, -h, h) * .6 - l; // 札の座標で見た方向
+    float d2 = max(dot(d, d), 1e-3), A = 4. * dot(abs(d), h.yzx * h.zxy) / sqrt(d2);
+    ao *= 1. - .96 * sat(dot(qrot(q, d), N) / sqrt(d2)) * A / (PI * d2 + A);
+  }
+  return ao;
+}
+#endif
 #ifndef LITE
-/** 磨いた金属に映る球(光線と球の交点を解く) */
-vec4 mirrorSphere(vec3 P, vec3 R, float self) {
-  float best = 1e9; int hit = -1;
-  for (int i = 0; i < uSphN; i++) { if (abs(mod(uSphC[i].w, 20.) - self) < .5) continue; vec3 d = uSph[i].xyz - P; float b = dot(d, R), c = dot(d, d) - uSph[i].w * uSph[i].w, q = b * b - c; if (b > 0. && q > 0.) { float t = b - sqrt(q); if (t > 0. && t < best) { best = t; hit = i; } } }
+/** 磨いた金属に映る球(光線と球の交点を解く)。面のざらつきのぶんだけ輪郭をぼかす */
+vec4 mirrorSphere(vec3 P, vec3 R, float rough, float self) {
+  float best = 1e9, cov = 0.; int hit = -1;
+  for (int i = 0; i < uSphN; i++) {
+    if (abs(mod(uSphC[i].w, 20.) - self) < .5) continue;
+    vec3 d = uSph[i].xyz - P; float r = uSph[i].w, b = dot(d, R); if (b < 0. || b > best) continue;
+    float q = sqrt(max(dot(d, d) - b * b, 0.)), w = b * rough * rough * .9 + .01, k = 1. - smoothstep(r - w, r + w, q);
+    if (k > .01) { best = b; hit = i; cov = k * min(1., r * r / (w * w)); }
+  }
   if (hit < 0) return vec4(0.);
-  vec3 h = P + R * best, n = normalize(h - uSph[hit].xyz), col = uSphC[hit].rgb; float kind = uSphC[hit].w;
-  vec3 e = env(h, reflect(R, n), .05), f = fres(vec3(.04), sat(-dot(R, n)));
-  vec3 c = kind > 39.5 ? e * f + env(h, normalize(R - n * .6), .1) * mix(vec3(1.), col, .8) * .8 : kind > 19.5 ? col * (probe(h, n).rgb * uDay + uSunL * uDay * sat(dot(n, uSunDir)) * window(h)) + e * f : e * col;
-  return vec4(c, 1.);
+  vec3 d = uSph[hit].xyz - P; float r = uSph[hit].w, b = dot(d, R), c = dot(d, d) - r * r, q = max(b * b - c, 0.);
+  vec3 h = P + R * (b - sqrt(q)), n = normalize(h - uSph[hit].xyz), col = uSphC[hit].rgb; float kind = uSphC[hit].w;
+  vec3 e = env(h, reflect(R, n), .05 + rough * .5), f = fres(vec3(.04), sat(-dot(R, n)));
+  vec3 o = kind > 39.5 ? e * f + env(h, normalize(R - n * .6), .1) * mix(vec3(1.), col, .8) * .8 : kind > 19.5 ? col * (probe(h, n).rgb * uDay + uSunL * uDay * uSunK * sat(dot(n, uSunDir)) * window(h)) + e * f : e * col;
+  return vec4(o * (kind > 39.5 ? uDay : 1.), cov);
 }
 #endif
 void main() {
@@ -287,7 +318,7 @@ void main() {
   if (!gl_FrontFacing) N = -N;
   #ifdef DYNAMIC
   float self = vX.w;
-  if (vX.z > 0.) N = normalize(vP - vC); // 球は多角形ではなく、本物の球の法線で
+  if (vX.z > 0. && abs(length(vP - vC) - vX.z) < .02 * vX.z) N = normalize(vP - vC); // 球は多角形ではなく、本物の球の法線で
   #else
   float self = -1.;
   #endif
@@ -304,33 +335,48 @@ void main() {
   vec3 amb; float lamp;
   #ifdef DYNAMIC
   vec4 pr = probe(P + Ng * .8, N); amb = pr.rgb; lamp = pr.a;
-  if (vX.x > 0.) { // ドミノ: 足元と隣の札に光をさえぎられる
-    vec3 q = vL; float H = vX.x, y = q.y / H + .5, side = 1. - abs(Ng.y);
-    float ground = mix(1., .42 + .58 * smoothstep(-.05, .62, y), side), gap = q.x > 0. ? vX.y : fract(vX.y) * 100.;
-    s.occ *= ground;
+  if (vX.x > 0.) { // ドミノ: 足元の床と、前後の札に光をさえぎられる
+    s.occ *= mix(1., .45 + .55 * smoothstep(-.25, 2.8, P.y - vI.y), 1. - abs(Ng.y));
+    #ifndef LITE
+    s.occ *= dominoAO(P, Ng, int(vI.x + .5));
+    #endif
   }
   #else
-  vec3 lm = texture(tDay, vLm).rgb; amb = lm * lm * uLmScale.x; float ll = texture(tLampMap, vLm).r; lamp = ll * ll * uLmScale.y;
+  vec3 lm = texture(tDay, vLm).rgb; amb = lm * lm * lm * uLmScale.x; float ll = texture(tLampMap, vLm).r; lamp = ll * ll * ll * uLmScale.y;
   #endif
   float ao = s.occ;
   #ifndef LITE
   ao *= sphereAO(P, Ng, self);
+  #ifndef DYNAMIC
   if (Ng.y > .5) { vec2 u = (P.xz - uDeskAO.xy) * uDeskAO.zw; vec4 q = texture(tDeskAO, u); ao *= mix(1., q.r, 1. - smoothstep(.3, .9, abs(P.y - (1. - q.a) * 32.))); }
+  #endif
   #endif
   amb *= ao; lamp *= ao;
   vec3 ambient = amb * uDay + uLamp.rgb * lamp * uLamp.w;
 
   // --- 太陽 ---
   float ndl = dot(N, uSunDir), ngl = dot(Ng, uSunDir); vec3 sun = vec3(0.);
-  if (uDay > .001 && ngl > 0. && ndl > 0.) {
-    float w = window(P); if (w > .002) {
+  #ifndef DYNAMIC
+  float seen = bakedSun(P, Ng, vLm); // 静止物どうしの影は焼き込み済み
+  #endif
+  if (uDay * uSunK > .001 && ngl > 0. && ndl > 0.) {
+    #ifdef DYNAMIC
+    float seen = window(P) * smoothstep(0., .06, ngl);
+    #endif
+    if (seen > .002) {
+      #ifdef DYNAMIC
       #ifdef LITE
-      vec3 c = (uSunVP * vec4(P + Ng * .1, 1.)).xyz * .5 + .5; w *= texture(tSun1, vec3(c.xy, c.z - .0012));
-      sun = uSunL * w;
+      seen *= roughShadow(P + Ng * .1);
       #else
-      w *= sunShadow(P, Ng, ngl) * smoothstep(0., .06, ngl); sun = uSunL * w * glassLight(P, self);
+      seen *= staticShadow(P, Ng, ngl);
       #endif
-      sun *= uDay;
+      #endif
+      #ifndef LITE
+      seen *= movingShadow(P, Ng, ngl);
+      sun = uSunL * seen * uDay * uSunK * ballLight(P, self);
+      #else
+      sun = uSunL * seen * uDay * uSunK;
+      #endif
     }
   }
   vec3 col;
@@ -345,13 +391,13 @@ void main() {
   float lvis = sat(lamp * uLamp.w / (LAMPI / (ld2 + 1.) * max(dot(Ng, Ll), .05) * uLamp.w + 1e-4)); // 焼き込みから、電球が見えているかを逆算
   #if CLS == 1
   vec2 ab = envBRDF(s.rough, nv); vec3 fr = s.f0 * ab.x + ab.y;
-  vec3 e = env(P, R, s.rough) * uDay + uLamp.rgb * lamp * .5; vec4 ms = s.rough < .3 ? mirrorSphere(P, R, self) : vec4(0.); e = mix(e * so, ms.rgb, ms.a * sat(1.3 - s.rough * 3.));
+  vec3 e = env(P, R, s.rough) * uDay + uLamp.rgb * lamp * uLamp.w * .5; vec4 ms = mirrorSphere(P, reflect(-V, normalize(mix(Ng, N, .3))), s.rough, self); e = mix(e * so, ms.rgb, ms.a);
   col = e * fr + sun * spec(N, V, uSunDir, s.f0, s.rough, .006) + uLamp.rgb * li * lvis * spec(N, V, Ll, s.f0, s.rough, .05);
   #else
   vec3 kd = vec3(1.); col = vec3(0.);
   if (s.coat > .01) { // ニス・釉薬の層
     float cr = s.coatR; vec2 ab = envBRDF(cr, nv); float fr = (.04 * ab.x + ab.y) * s.coat;
-    vec3 e = env(P, R, cr) * uDay * so + uLamp.rgb * lamp * .3;
+    vec3 e = env(P, R, cr) * uDay * so + uLamp.rgb * lamp * uLamp.w * .3;
     #ifndef DYNAMIC
     if (uMirror.w > .5 && Ng.y > .999 && P.y < .05 && P.y > -.2) { // 机に映る装置(鏡像を描いた絵を、ざらつきに応じてぼかす)
       vec4 q = uMirrorVP * vec4(P + N * vec3(1., 0., 1.) * 6., 1.); vec2 u = q.xy / q.w * .5 + .5; vec4 m0 = textureLod(tMirror, u, 2.); float hgt = m0.a, b = clamp(log2(1. + hgt * cr * uMirror.x / max(q.w, 1.)), 0., 5.);
@@ -366,7 +412,7 @@ void main() {
   col += kd * s.alb * (ambient + sun * wrap);
   if (s.fuzz > 0.) col += s.alb * ambient * s.fuzz * .5 * pow(1. - nv, 2.5); // 毛羽の縁の明るさ
   #if CLS == 2
-  if (vK.z > 6.5) { float back = sat(-dot(N, uSunDir)); col += vec3(.16, .3, .03) * uSunL * uDay * back * window(P) * .35; } // 葉を透ける光
+  if (vK.z > 6.5) { float back = sat(-dot(N, uSunDir)); col += vec3(.16, .3, .03) * uSunL * uDay * uSunK * back * window(P) * .35; } // 葉を透ける光
   #endif
   #endif
   #endif
@@ -379,7 +425,7 @@ void main() {
 
 // ---------------------------------------------------------------- ガラス玉
 export const GLASS_FRAG = HEAD + /* glsl */ `
-in vec3 vP; in vec3 vN; in vec3 vO; in vec2 vLm; flat in vec4 vA; flat in vec4 vB; flat in vec4 vK; flat in vec3 vT; in float vClip;
+in vec3 vP; centroid in vec3 vN; in vec3 vO; in vec2 vLm; flat in vec4 vA; flat in vec4 vB; flat in vec4 vK; flat in vec3 vT; in float vClip;
 #ifdef DYNAMIC
 flat in vec4 vX; in vec3 vL; flat in vec3 vC; flat in vec4 vQ;
 #endif
@@ -387,8 +433,11 @@ layout(location = 0) out vec4 outColor;
 uniform sampler2D tDay; uniform vec4 uLmScale; uniform sampler2D tLut;
 ` + LIGHT + /* glsl */ `
 vec3 qrot(vec4 q, vec3 v) { return v + 2. * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
-vec3 behind(vec3 P, vec3 d) { // 向こう側の景色。近くの球も見える
-  vec3 c = env(P, d, .03) * uDay; return c + uSunL * uDay * window(P) * 5. * smoothstep(.9965, .9992, dot(d, uSunDir));
+uniform sampler3D tN;
+float sn1(vec3 p) { vec3 i = floor(p), f = p - i; f = f * f * (3. - 2. * f); return textureLod(tN, (i + f + .5) / 64., 0.).x; }
+float vane(vec3 x, float seed) { return sin(3. * (atan(x.z, x.x) + x.y * 1.9 + seed)); }
+vec3 behind(vec3 P, vec3 d, vec3 sunC) { // 向こう側の景色
+  return env(P, d, .03) * uDay + sunC * 5. * smoothstep(.9965, .9992, dot(d, uSunDir));
 }
 void main() {
   if (vClip < 0.) discard;
@@ -405,22 +454,33 @@ void main() {
   N = normalize(vP - C); float nv = sat(dot(N, V)), F = .04 + .96 * pow(1. - nv, 5.);
   vec3 P = C + N * r, d = refract(-V, N, 1. / 1.52), tint = texture(tLut, vec2((vT.x + 200.5) / 256., .875)).rgb;
   float L = -2. * dot(d, N) * r; vec3 E = P + d * L, Ne = normalize(E - C), o = refract(d, -Ne, 1.52); if (dot(o, o) < .01) o = reflect(d, -Ne);
-  // 芯の渦: 軸のまわりにねじれた 3 枚の羽根を、光線に沿って積分する
-  vec3 a = qrot(q, P - C) / r, b = qrot(q, d) / r; float st = L / 14., T = 1., t = st * fract(ign(gl_FragCoord.xy) + .5); vec3 in_ = vec3(0.);
-  vec3 lit = (probe(C, vec3(0., 1., 0.)).rgb * .9 + probe(C, V).rgb * .5) * uDay + uSunL * uDay * window(C) * .55 + uLamp.rgb * probe(C, V).a * uLamp.w;
-  for (int i = 0; i < 14; i++, t += st) {
-    vec3 x = a + b * t; float rr = length(x.xz), an = atan(x.z, x.x) + x.y * 1.9 + seed, w = abs(sin(an * 1.5)) * rr, e = smoothstep(.98, .7, length(x)) * smoothstep(.07, .02, w) * smoothstep(.72, .5, rr) * step(.03, rr);
-    float band = .5 + .5 * sin(rr * 21. + x.y * 2.); vec3 c = mix(tint, vec3(.92, .9, .84), smoothstep(.55, .9, band) * .75);
-    float k = 1. - exp(-e * 26. * st / r); in_ += T * k * c * lit; T *= 1. - k;
+  // 芯の渦: 軸のまわりにねじれた 3 枚の羽根と、その付け根の芯。光線との交点を手前から順に求める
+  vec3 a = qrot(q, P - C) / r, b = qrot(q, d), sl = qrot(q, uSunDir), in_ = vec3(0.); float T = 1.;
+  vec3 sunC = uDay * uSunK > .001 ? uSunL * (uDay * uSunK * window(C) * roughShadow(C)) : vec3(0.);
+  vec3 lit = (probe(C, vec3(0., 1., 0.)).rgb * .9 + probe(C, V).rgb * .5) * uDay + uLamp.rgb * probe(C, V).a * uLamp.w, pale = mix(tint, vec3(.93, .91, .86), .82);
+  float qa = dot(b.xz, b.xz), qb = dot(a.xz, b.xz), qc = qb * qb - qa * (dot(a.xz, a.xz) - .0042), rod = qc > 0. ? (-qb - sqrt(qc)) / max(qa, 1e-4) : 9., st = min(L / r, rod) / 16., g0 = vane(a, seed);
+  for (int i = 1; i <= 16; i++) {
+    float t1 = float(i) * st, g1 = vane(a + b * t1, seed);
+    if (g0 * g1 < 0.) {
+      float lo = t1 - st, hi = t1, gl = g0; for (int j = 0; j < 5; j++) { float m = .5 * (lo + hi), gm = vane(a + b * m, seed); if (gl * gm < 0.) hi = m; else { lo = m; gl = gm; } }
+      vec3 x = a + b * (.5 * (lo + hi)); float rr = length(x.xz), an = atan(x.z, x.x) + x.y * 1.9 + seed;
+      if (cos(3. * an) > 0.) {
+        float edge = .47 - .5 * x.y * x.y, k = (1. - smoothstep(edge - .05, edge, rr)) * .94, grain = sn1(vec3(rr * 26., x.y * 1.6 + an, seed * 7.));
+        vec3 n = normalize(vec3(-x.z, 1.9 * rr * rr, x.x) + 1e-4), c = mix(tint, pale, smoothstep(edge - .17, edge - .1, rr) * .85) * (.72 + .5 * grain);
+        in_ += T * k * c * (lit + sunC * (.18 + .75 * abs(dot(n, sl)))); T *= 1. - k;
+      }
+    }
+    g0 = g1;
   }
+  if (rod < L / r) { vec3 x = a + b * rod; float k = 1. - smoothstep(.86, .93, abs(x.y)); in_ += T * k * tint * (lit + sunC * (.18 + .75 * sat(dot(vec3(x.x, 0., x.z) / .065, sl)))); T *= 1. - k; }
   vec3 absorb = exp(-(1. - tint) * vec3(.10) * L / r);
-  col = in_ + T * behind(E, o) * absorb * (1. - F) * .96 + env(P, reflect(-V, N), .02) * uDay * F;
-  float n1 = hash12(floor(a.xy * 40.)); col += uSunL * uDay * window(C) * spec(N, V, uSunDir, vec3(.04), .06, .01);
+  col = in_ + T * behind(E, o, sunC) * absorb * (1. - F) * .96 + env(P, reflect(-V, N), .02) * uDay * F;
+  float n1 = hash12(floor(a.xy * 40.)); col += sunC * spec(N, V, uSunDir, vec3(.04), .06, .01);
   vec3 tl = uLampPos - C; col += uLamp.rgb * uLamp.w * LAMPI / dot(tl, tl) * spec(N, V, normalize(tl), vec3(.04), .06, .06);
-  outColor = vec4(min(col, vec3(48.)), 1.);
+  outColor = vec4(min(col, vec3(48.)), gl_FragCoord.w);
 }`;
 
 /** 窓の外の空 */
 export const SKY_FRAG = HEAD + /* glsl */ `
-in vec3 vP; in vec3 vN; in vec3 vO; in vec2 vLm; in float vClip; layout(location = 0) out vec4 outColor; uniform vec3 uSky; uniform float uDay;
+in vec3 vP; centroid in vec3 vN; in vec3 vO; in vec2 vLm; in float vClip; layout(location = 0) out vec4 outColor; uniform vec3 uSky; uniform float uDay;
 void main() { float y = sat((vP.y + 20.) / 220.); outColor = vec4(uSky * uDay * mix(vec3(.62, .66, .55), vec3(1.05), smoothstep(.1, .55, y)), 1.); }`;

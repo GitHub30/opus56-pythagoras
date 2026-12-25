@@ -19,7 +19,7 @@ export function buildParts(world) {
   for (const v of world.visuals) {
     const [mat, tint] = materialOf(v), cls = TABLE[NAMES[mat]].cls, moving = v.body !== undefined, w = moving ? dyn : stat;
     if (v.kind === 'bulb') continue; // 電球は別に作る
-    const kindOf = cls === 0 ? 'wood' : cls === 1 ? 'metal' : cls === 4 ? 'glass' : cls === 3 ? 'sky' : 'plain';
+    const kindOf = cls === 0 ? 'wood' : cls === 1 ? 'metal' : cls === 4 ? (v.kind === 'ball' ? 'glass' : 'pane') : cls === 3 ? 'sky' : 'plain';
     const grain = v.grain ?? (v.kind === 'box' ? longest(v.size) : v.kind === 'extrude' || v.kind === 'prism' ? 'z' : 'y');
     const density = v.room ? (/plaster|floor|sky/.test(v.mat) ? DENSITY.wall : DENSITY.room) : v.mat === 'desk' ? DENSITY.desk : DENSITY.machine;
     w.begin({ pos: v.pos, rot: v.rot, mat, tint, group: `${v.room ? 'room' : 'main'}:${kindOf}`, body: idx.get(v.body), grain, density });

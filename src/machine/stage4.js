@@ -18,7 +18,9 @@ export function hopper(B, cx, y, cz, bottom, top, height, th = 0.35) {
     const q = Q.mul(Q.axis([0, 1, 0], (k * Math.PI) / 2), Q.axis([1, 0, 0], slope));
     const mid = (bottom + top) / 2 + (th / 2) * Math.cos(slope);
     const p = V.add([cx, y + height / 2 - (th / 2) * Math.sin(slope), cz], Q.rot(Q.axis([0, 1, 0], (k * Math.PI) / 2), [0, 0, mid]));
-    B.fixed({ kind: 'prism', pts: [-bottom, -len / 2, bottom, -len / 2, top, len / 2, -top, len / 2], depth: th, pos: p, rot: q, mat: 'wood', tone: 'maple', bevel: 0.06, e: 0.15, mu: 0.3 });
+    const plate = (w) => [-bottom - w, -len / 2, bottom + w, -len / 2, top + w, len / 2, -top - w, len / 2];
+    B.fixed({ kind: 'prism', pts: plate(0), depth: th, pos: p, rot: q, mat: 'wood', e: 0.15, mu: 0.3, visible: false });
+    B.look({ kind: 'prism', pts: plate(0.22), depth: th, pos: p, rot: q, mat: 'wood', tone: 'maple', bevel: 0.06 }); // 見た目は隣の板に食い込ませ、角のすき間をふさぐ
   }
 }
 

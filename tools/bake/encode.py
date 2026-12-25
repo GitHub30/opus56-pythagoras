@@ -1,5 +1,6 @@
 # 焼き込んだ光をブラウザ用に変換する。  python encode.py <焼き込み先> <出力先> [雑音除去の強さ]
-#   day.webp   空 + 太陽の照り返し(平方根で符号化した RGB)   lamp.webp  電球の光(白黒)
+#   day.webp   空 + 太陽の照り返し(暗い所の階調を残すため、立方根で符号化した RGB)   lamp.webp  電球の光(白黒)
+#   sun.webp   太陽が直接見えている割合(白黒)   desk.webp 同じものの、机の天板専用の細かい地図
 #   probes.bin 場所ごとの明るさ(半精度 RGBA、rgb = 昼, a = 電球。gzip)   light.json 目盛り
 import sys, json, gzip, os
 import numpy as np
@@ -39,10 +40,17 @@ day, lam = day[idx[0], idx[1]], lam[idx[0], idx[1]]
 sd, sl = float(np.percentile(day[mask], 99.97)), float(np.percentile(lam[mask], 99.97))
 r = np.random.default_rng(1)
 def save(a, scale, name):
-    x = np.sqrt(np.clip(a / scale, 0, 1)) * 255 + r.random(a.shape[:2] + (1,)) - 0.5
+    x = np.cbrt(np.clip(a / scale, 0, 1)) * 255 + r.random(a.shape[:2] + (1,)) - 0.5
     im = Image.fromarray(np.clip(np.round(x), 0, 255).astype('u1').repeat(3, -1) if a.shape[-1] == 1 else np.clip(np.round(x), 0, 255).astype('u1'))
     im.save(f'{O}/{name}.webp', quality=q, method=6); print(name, im.size, f'{os.path.getsize(f"{O}/{name}.webp")/1024:.0f}KB', f'目盛り {scale:.2f}')
 save(day, sd, 'day'); save(lam, sl, 'lamp')
+
+# 太陽が直接見えている割合。影の輪郭をぼかさないよう、ごく弱い雑音除去だけをかける
+vis = np.clip(load('direct')[..., :1], 0, 1); vis = vis[idx[0], idx[1]]
+def soft(a):  # 半影の中の粒だけをならす: 周りとの差が小さいところほど強く平均する
+    m = nd.gaussian_filter(a, (0.8, 0.8, 0)); return a + (m - a) * np.clip(1 - np.abs(m - a) / 0.12, 0, 1)
+save1 = lambda a, name: (Image.fromarray(np.round(np.clip(a[..., 0], 0, 1) * 255).astype('u1')).convert('RGB').save(f'{O}/{name}.webp', quality=q, method=6), print(name, a.shape, f'{os.path.getsize(f"{O}/{name}.webp")/1024:.0f}KB'))
+save1(soft(vis), 'sun'); save1(soft(np.clip(np.load(f'{D}/desk.npy').astype('f4')[::-1, :, :1], 0, 1)), 'desk')
 
 # 格子: 物に埋まった点は、近くの埋まっていない点の値で補う
 nx, ny, nz = P['size']; sh = (nx, ny, nz, 6)

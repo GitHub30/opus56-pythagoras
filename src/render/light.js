@@ -16,3 +16,5 @@ export const WINDOW = { x: ROOM.x0 - 4, z0: ROOM.win.z0 + 5, z1: ROOM.win.z1 - 5
 export const PROBES = { min: [-122, 1.0, -46], size: [42, 12, 17], step: [244 / 41, 5.2, 92 / 16] };
 /** 展開図の大きさ */
 export const ATLAS = { width: 4096, height: 2048, fit: 0.905 };
+/** 机の天板に落ちる太陽の影だけの、細かい地図(1cm あたり 24 点) */
+export const DESKMAP = { width: 5568, height: 1968, w: 232, d: 82 };

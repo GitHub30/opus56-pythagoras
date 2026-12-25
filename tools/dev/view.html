@@ -11,6 +11,6 @@ const c = document.getElementById('c'), a = await loadAssets(); say('読み込�
 a.decals = decalAtlas(a.world); a.title = titleTexture(); say('絵');
 const e = new Engine(c, new URLSearchParams(location.search).get('q') ?? 'high'); await e.build(a, async (m, f) => { say(m + (f ? ' ' + f.toFixed(2) : '')); }); say('できた');
 window.THREE = THREE; window.engine = e; const V = (v) => new THREE.Vector3(...v);
-window.shoot = (o) => { const { w = 540, h = 960, t = 0, eye, at, fov = 30, day = 1, ...rest } = o; if (c.width !== w || c.height !== h) e.gl.setSize(w, h, false); c.style.width = w + 'px'; e.day = day; e.setTime(t); const E = V(eye), A = V(at), n = performance.now(); e.render({ eye: E, target: A, fov, focus: rest.focus ?? E.distanceTo(A), aperture: rest.aperture ?? 0.6, ...rest }, w, h, rest.opt ?? {}); const g = e.gl.getContext(); g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, new Uint8Array(4)); return `${(performance.now() - n).toFixed(0)}ms`; };
+window.shoot = (o) => { const { w = 540, h = 960, t = 0, eye, at, fov = 30, day = 1, sunK = 1, ...rest } = o; if (c.width !== w || c.height !== h) e.gl.setSize(w, h, false); c.style.width = w + 'px'; e.day = day; e.sunK = sunK; e.setTime(t); const E = V(eye), A = V(at), n = performance.now(); e.render({ eye: E, target: A, fov, focus: rest.focus ?? E.distanceTo(A), aperture: rest.aperture ?? 0.6, ...rest }, w, h, rest.opt ?? {}); const g = e.gl.getContext(); g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, new Uint8Array(4)); return `${(performance.now() - n).toFixed(0)}ms`; };
 window.ready = true;
 </script>

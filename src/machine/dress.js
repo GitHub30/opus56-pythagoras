@@ -120,7 +120,7 @@ export function dress(B, o) {
   look({ kind: 'tube', body: 'stopper', r: 0.05, pts: eye, mat: 'brass', closed: true });
   // 栓の通り道
   const st = B.bodies.find((b) => b.id === 'stopper');
-  look({ kind: 'lathe', profile: [0.66, -0.45, 0.95, -0.45, 0.95, 0.45, 0.66, 0.45, 0.66, -0.45], pos: [st.pos[0], st.pos[1] + 0.95, st.pos[2]], mat: 'brass' });
+  { const y = st.pos[1] + 1.95; look({ kind: 'lathe', profile: [0.66, -0.35, 0.95, -0.35, 0.95, 0.35, 0.66, 0.35, 0.66, -0.35], pos: [st.pos[0], y, st.pos[2]], mat: 'brass' }); rod([st.pos[0] + 0.55, y, fz - 0.75], [wx - 0.2, y, zt + 0.8], 0.16); }
 
   // ================================================================ 第 7 場面: 橋とゆりかごの枠
   const { deck, z, yc, L, pivots, r } = s7, x0 = 23.4, x1 = 50.7;
@@ -214,7 +214,7 @@ function props(B, o, { look, beam }) {
   look({ kind: 'lathe', profile: [0, 0, 3.0, 0, 3.4, 0.25, 3.75, 1.2, 3.9, 4, 3.85, 8.4, 3.75, 8.6, 3.6, 8.5, 3.5, 4, 3.3, 1.2, 0, 0.8], pos: mug, mat: 'ceramic', tone: 'celadon' });
   const h = []; for (let i = 0; i <= 20; i++) { const a = -1.35 + (i / 20) * 2.7; h.push(3.6 + 2.5 * Math.cos(a), 4.4 + 2.6 * Math.sin(a), 0); }
   look({ kind: 'tube', r: 0.48, pts: h, pos: mug, rot: Q.axis(Y, -0.7), mat: 'ceramic', tone: 'celadon' });
-  look({ kind: 'cyl', r: 3.52, h: 0.1, pos: [mug[0], 6.9, mug[2]], mat: 'coffee' });
+  look({ kind: 'cyl', r: 3.52, h: 0.1, pos: [mug[0], 6.2, mug[2]], mat: 'coffee' });
   // スケッチ帳、定規、鉛筆
   const bk = [-82, 0, 26], bq = Q.axis(Y, 0.24);
   look({ kind: 'box', size: [21, 0.3, 14.8], round: 0.08, pos: [bk[0], 0.15, bk[2]], rot: bq, mat: 'cloth', tone: 'indigo' });

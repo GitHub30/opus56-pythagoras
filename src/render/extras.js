@@ -122,7 +122,7 @@ export class Extras {
       vertexShader: HEAD + `in vec3 position; in vec3 normal; uniform mat4 uVP; out vec3 vP, vN; void main() { vP = position; vN = normal; gl_Position = uVP * vec4(position, 1.); }`,
       fragmentShader: HEAD + `in vec3 vP, vN; layout(location = 0) out vec4 o; uniform vec4 c; uniform float uK;` + this.e.lightCode + `
         void main() { vec3 V = normalize(uEye - vP), N = normalize(vN); if (dot(N, V) < 0.) N = -N; float nv = clamp(dot(N, V), 0., 1.), f = .04 + .96 * pow(1. - nv, 5.); f = 2. * f / (1. + f); // 表裏 2 面の反射
-          vec3 r = env(vP, reflect(-V, N), .03) * uDay * f + uSunL * uDay * window(vP) * spec(N, V, uSunDir, vec3(.08), .07, .01);
+          vec3 r = env(vP, reflect(-V, N), .03) * uDay * f + uSunL * uDay * uSunK * window(vP) * spec(N, V, uSunDir, vec3(.08), .07, .01);
           vec3 L = uLampPos - vP; float d2 = dot(L, L); r += c.rgb * (.00022 + .0016 * pow(1. - nv, 2.)) * uK; // 内側の照り返しと、薄い曇り
           float edge = pow(1. - nv, 3.); o = vec4(r, clamp(f + edge * .35 * (1. - min(uLamp.w, 1.)), 0., 1.) * .9); }`,
     });

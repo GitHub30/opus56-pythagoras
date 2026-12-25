@@ -16,7 +16,7 @@ const tex = (data, w, h, format, type, opt = {}) => { const t = new THREE.DataTe
 const ENV = { n: 8, x0: -105, dx: 30, y: 17 };
 
 export const QUALITY = {
-  high: { sun: 4096, sunD: 2048, msaa: 4, mirror: 0.5, dof: 1 },
+  high: { sun: 3072, sunD: 2048, msaa: 4, mirror: 0.5, dof: 1 },
   low: { sun: 2048, sunD: 1536, msaa: 4, mirror: 0.34, dof: 1 },
 };
 
@@ -27,7 +27,7 @@ export class Engine {
     r.outputColorSpace = THREE.LinearSRGBColorSpace; r.toneMapping = THREE.NoToneMapping; r.autoClear = false; r.info.autoReset = false; r.setPixelRatio(1);
     this.dummy = new THREE.Camera(); this.dummy.matrixAutoUpdate = false;
     this.view = new THREE.PerspectiveCamera(30, 1, 2, 900);
-    this.day = 1; this.lampT = 293; this.time = 0; this.lightCode = LIGHT;
+    this.day = 1; this.sunK = 1; this.lampT = 293; this.time = 0; this.lightCode = LIGHT;
   }
 
   /** assets: { world, charts, day, lamp, probes, tape, decals } */
@@ -50,7 +50,7 @@ export class Engine {
   }
 
   // -------------------------------------------------------------- 共通の値
-  #uniforms({ day, lamp, light, probes, decals }) {
+  #uniforms({ day, lamp, sun, desk, light, probes, decals }) {
     const m = new Float32Array(64 * 4 * 4);
     NAMES.forEach((n, i) => { const t = TABLE[n]; m.set([...t.a, t.cls], i * 4); m.set([...t.b, t.rough], (64 + i) * 4); m.set([t.coat, t.bump, t.k[0], t.k[1]], (128 + i) * 4); });
     const noise = new THREE.Data3DTexture(noiseVolume(), 64, 64, 64); noise.format = THREE.RGBAFormat; noise.wrapS = noise.wrapT = noise.wrapR = THREE.RepeatWrapping; noise.minFilter = THREE.LinearMipmapLinearFilter; noise.magFilter = THREE.LinearFilter; noise.generateMipmaps = true; noise.needsUpdate = true;
@@ -66,21 +66,21 @@ export class Engine {
       tBody: { value: tex(this.bodyData, nb, 2, THREE.RGBAFormat, THREE.FloatType) }, tBodyX: { value: tex(this.bodyX, nb, 1, THREE.RGBAFormat, THREE.FloatType) },
       tDay: { value: day }, tLampMap: { value: lamp }, uLmScale: { value: new THREE.Vector4(light.day, light.lamp, 0, 0) },
       tProbe: { value: pr }, uPrMin: { value: new V3(...PROBES.min) }, uPrStep: { value: new V3(...PROBES.step) }, uPrSize: { value: new V3(...PROBES.size) },
-      uSunDir: { value: new V3(...SUN) }, uSunL: { value: new V3(...SUN_L) }, uSky: { value: new V3(...SKY_L) }, uDay: { value: 1 }, uLamp: { value: new THREE.Vector4(...LAMP_C, 0) }, uLampPos: { value: new V3(...this.world.marks.bulb) },
+      uSunDir: { value: new V3(...SUN) }, uSunL: { value: new V3(...SUN_L) }, uSky: { value: new V3(...SKY_L) }, uDay: { value: 1 }, uSunK: { value: 1 }, uLamp: { value: new THREE.Vector4(...LAMP_C, 0) }, uLampPos: { value: new V3(...this.world.marks.bulb) },
       uWin: { value: new THREE.Vector4(W.y0, W.z0, W.y1, W.z1) }, uWinM: { value: new THREE.Vector4(W.mz[0], W.mz[1], W.my, W.hz) }, uWinX: { value: W.x },
       uRoomA: { value: new THREE.Vector4(ROOM.x0, ROOM.y0, ROOM.z0, 0) }, uRoomB: { value: new THREE.Vector4(ROOM.x1, ROOM.y1, ROOM.z1, 0) }, uDesk: { value: new THREE.Vector4(DESK.w / 2, DESK.d / 2, 0, 0) },
       tEnv: { value: null }, uEnvX: { value: new THREE.Vector4(ENV.x0, ENV.dx, ENV.n, ENV.y) },
-      tSun0: { value: null }, tSun1: { value: null }, tSunZ: { value: null }, tSunD: { value: null }, uSunVP: { value: new M4() }, uSunDVP: { value: new M4() }, uSunSize: { value: new THREE.Vector4() }, uSunX: { value: new THREE.Vector4() }, uSunY: { value: new THREE.Vector4() }, uSunDK: { value: new V3() },
+      tSunS: { value: null }, tSunSZ: { value: null }, tSunD: { value: null }, tSunDZ: { value: null }, uSunSVP: { value: new M4() }, uSunDVP: { value: new M4() }, uSunS: { value: new V3() }, uSunD: { value: new V3() }, uSunX: { value: new V3() }, uSunY: { value: new V3() }, tSunMap: { value: sun }, tSunDesk: { value: desk },
       uSph: { value: sph }, uSphC: { value: sphC }, uSphN: { value: 14 },
       tDeskAO: { value: null }, uDeskAO: { value: new THREE.Vector4(-DESK.w / 2, -DESK.d / 2, 1 / DESK.w, 1 / DESK.d) },
       tMirror: { value: null }, uMirror: { value: new THREE.Vector4(1, 0, 0, 0) }, uMirrorVP: { value: new M4() },
     };
-    this.defines = { SUN_RES: `${this.q.sun}.`, FLOOR: `${NAMES.indexOf('floor')}.`, DYE: `${NAMES.indexOf('paint')}.`, BOOK: `${NAMES.indexOf('book')}.`, LAMPI: `${LAMP_I}.` };
+    this.defines = { FLOOR: `${NAMES.indexOf('floor')}.`, DYE: `${NAMES.indexOf('paint')}.`, BOOK: `${NAMES.indexOf('book')}.`, LAMPI: `${LAMP_I}.` };
   }
 
   material(frag, { cls = 2, dynamic = false, lite = false, ...rest } = {}) {
     const defines = { ...this.defines, CLS: cls }; if (dynamic) defines.DYNAMIC = 1; if (lite) defines.LITE = 1;
-    return new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: rest.vert ?? VERT, fragmentShader: frag, uniforms: { ...this.u, ...rest.uniforms }, defines, side: rest.side ?? THREE.FrontSide, transparent: !!rest.transparent, depthWrite: rest.depthWrite ?? true, blending: rest.transparent ? THREE.NormalBlending : THREE.NoBlending });
+    return new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: rest.vert ?? VERT, fragmentShader: frag, uniforms: { ...this.u, ...rest.uniforms }, defines, side: rest.side ?? THREE.FrontSide, transparent: !!rest.transparent, depthWrite: rest.depthWrite ?? !rest.transparent, ...(rest.transparent ? { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor } : { blending: THREE.NoBlending }) }); // alpha は奥行きなので、半透明のものは書き換えない
   }
 
   // -------------------------------------------------------------- 形 → GPU
@@ -113,7 +113,7 @@ export class Engine {
     for (const k in cls) { this.mats[k] = this.material(FRAG, { cls: cls[k] }); this.liteMats[k] = this.material(FRAG, { cls: cls[k], lite: true }); }
     this.skyMat = this.material(SKY_FRAG, { side: THREE.DoubleSide });
     this.depthMat = this.material(DEPTH_FRAG, { vert: DEPTH_VERT, side: THREE.DoubleSide });
-    this.glassMat = this.material(GLASS_FRAG, { transparent: true, side: THREE.FrontSide });
+    this.glassMat = this.material(GLASS_FRAG); this.paneMat = this.material(GLASS_FRAG, { transparent: true });
     for (const [name, idx] of stat.groups) {
       const [zone, kind] = name.split(':'), bins = new Map();
       for (let i = 0; i < idx.length; i += 3) { const x = stat.P[idx[i] * 3], key = zone === 'room' ? 'r' : Math.floor((x + 130) / cell); let b = bins.get(key); if (!b) bins.set(key, (b = [])); b.push(idx[i], idx[i + 1], idx[i + 2]); }
@@ -121,7 +121,7 @@ export class Engine {
         const box = new THREE.Box3(), p = new V3(); for (const v of tri) box.expandByPoint(p.fromArray(stat.P, v * 3));
         const { g } = this.#mesh(attr, new THREE.BufferAttribute(Uint32Array.from(tri), 1), box), item = { box, room: zone === 'room', kind, list: [] };
         const add = (s, mat, order = 0) => { const o = new THREE.Mesh(g, mat); o.frustumCulled = false; o.matrixAutoUpdate = false; o.renderOrder = order; s.add(o); item.list.push(o); return o; };
-        if (kind === 'glass') { item.main = add(glass, this.glassMat); }
+        if (kind === 'glass' || kind === 'pane') { item.main = add(glass, kind === 'glass' ? this.glassMat : this.paneMat, kind === 'glass' ? 0 : 5); }
         else if (kind === 'sky') { item.main = add(scene, this.skyMat, 9); item.lite = add(lite, this.skyMat); }
         else { item.main = add(scene, this.mats[kind], zone === 'room' ? 5 : 1); item.lite = add(lite, this.liteMats[kind]); if (zone !== 'room') item.shade = add(shade, this.depthMat); }
         this.items.push(item);
@@ -135,11 +135,14 @@ export class Engine {
     this.dynScene = new THREE.Scene(); this.dynLite = new THREE.Scene(); this.dynShade = new THREE.Scene(); this.dynGlass = new THREE.Scene();
     for (const s of [this.dynScene, this.dynLite, this.dynShade, this.dynGlass]) s.matrixWorldAutoUpdate = false;
     this.dynDepth = this.material(DEPTH_FRAG, { vert: DEPTH_VERT, dynamic: true, side: THREE.DoubleSide });
+    // 球の影は計算で描くので、影の地図には入れない
+    const radius = new Map(world.bodies.filter((b) => b.ball || /^cradle/.test(b.id)).map((b) => [idx.get(b.id), b.ball?.r ?? 1.1])), onBall = (i) => { const r = radius.get(dyn.B[i]); return r && Math.abs(Math.hypot(dyn.P[i * 3], dyn.P[i * 3 + 1], dyn.P[i * 3 + 2]) - r) < 0.01 * r; };
     for (const [name, tri] of dyn.groups) {
       const kind = name.split(':')[1], { g } = this.#mesh(attr, new THREE.BufferAttribute(Uint32Array.from(tri), 1));
+      const cast = []; for (let i = 0; i < tri.length; i += 3) if (!onBall(tri[i])) cast.push(tri[i], tri[i + 1], tri[i + 2]);
       const add = (s, mat) => { const o = new THREE.Mesh(g, mat); o.frustumCulled = false; o.matrixAutoUpdate = false; s.add(o); };
       if (kind === 'glass') { add(this.dynGlass, this.material(GLASS_FRAG, { dynamic: true })); continue; } // ガラスの影は計算で描く
-      add(this.dynScene, this.material(FRAG, { cls: cls[kind], dynamic: true })); add(this.dynLite, this.material(FRAG, { cls: cls[kind], dynamic: true, lite: true })); add(this.dynShade, this.dynDepth);
+      add(this.dynScene, this.material(FRAG, { cls: cls[kind], dynamic: true })); add(this.dynLite, this.material(FRAG, { cls: cls[kind], dynamic: true, lite: true })); if (cast.length) { const o = new THREE.Mesh(this.#mesh(attr, new THREE.BufferAttribute(Uint32Array.from(cast), 1)).g, this.dynDepth); o.frustumCulled = false; o.matrixAutoUpdate = false; this.dynShade.add(o); }
     }
     // 球の一覧(映り込み・接地影・集光に使う)
     this.spheres = []; this.dominoes = [];
@@ -180,31 +183,31 @@ export class Engine {
     return { x, y, z };
   }
   #ortho(cx, cy, hx, hy, z0, z1) { const { x, y, z } = this.#sunBasis(), d = z1 - z0; return new M4().set(x.x / hx, x.y / hx, x.z / hx, -cx / hx, y.x / hy, y.y / hy, y.z / hy, -cy / hy, (-2 * z.x) / d, (-2 * z.y) / d, (-2 * z.z) / d, (z1 + z0) / d, 0, 0, 0, 1); }
-  #depthTarget(w, h, compare) {
-    const d = new THREE.DepthTexture(w, h, THREE.UnsignedIntType); if (compare) { d.compareFunction = THREE.LessEqualCompare; d.minFilter = d.magFilter = THREE.LinearFilter; } else d.minFilter = d.magFilter = THREE.NearestFilter;
-    return new THREE.WebGLRenderTarget(w, h, { depthTexture: d, format: THREE.RedFormat, type: THREE.UnsignedByteType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+  #depthTarget(w, h) {
+    const d = new THREE.DepthTexture(w, h, THREE.UnsignedIntType); d.compareFunction = THREE.LessEqualCompare; d.minFilter = d.magFilter = THREE.LinearFilter;
+    return new THREE.WebGLRenderTarget(w, h, { depthTexture: d, format: THREE.RGFormat, type: THREE.UnsignedByteType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
   }
   #sunTargets() {
     const { x, y, z } = this.#sunBasis(), lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
     for (const px of [-117, 117]) for (const py of [-1, 58]) for (const pz of [-42, 42]) { const p = new V3(px, py, pz); [x, y, z].forEach((a, i) => { const v = p.dot(a); lo[i] = Math.min(lo[i], v); hi[i] = Math.max(hi[i], v); }); }
     const cx = (lo[0] + hi[0]) / 2, cy = (lo[1] + hi[1]) / 2, h = Math.max(hi[0] - lo[0], hi[1] - lo[1]) / 2 + 1; this.sunRange = [lo[2] - 2, hi[2] + 2];
-    this.u.uSunVP.value.copy(this.#ortho(cx, cy, h, h, ...this.sunRange));
-    this.u.uSunSize.value.set((2 * h) / this.q.sun, 2 * h, 0.62 / (2 * h), this.sunRange[1] - this.sunRange[0]);
-    const span = this.sunRange[1] - this.sunRange[0]; this.u.uSunX.value.set(x.x, x.y, x.z, (2 * h) / span); this.u.uSunY.value.set(y.x, y.y, y.z, 0); this.sunSpan = span;
-    this.sun0 = this.#depthTarget(this.q.sun, this.q.sun, true); this.sun1 = this.#depthTarget(1024, 1024, true); this.sunZ = this.#depthTarget(1024, 1024, false); this.sunD = this.#depthTarget(this.q.sunD, this.q.sunD, true);
-    this.u.tSun0.value = this.sun0.depthTexture; this.u.tSun1.value = this.sun1.depthTexture; this.u.tSunZ.value = this.sunZ.depthTexture; this.u.tSunD.value = this.sunD.depthTexture;
+    this.u.uSunSVP.value.copy(this.#ortho(cx, cy, h, h, ...this.sunRange));
+    this.sunSpan = this.sunRange[1] - this.sunRange[0]; this.u.uSunS.value.set(2 * h, this.q.sun, this.sunSpan); this.u.uSunX.value.copy(x); this.u.uSunY.value.copy(y);
+    this.sunS = this.#depthTarget(this.q.sun, this.q.sun); this.sunD = this.#depthTarget(this.q.sunD, this.q.sunD);
+    this.u.tSunS.value = this.sunS.depthTexture; this.u.tSunSZ.value = this.sunS.texture; this.u.tSunD.value = this.sunD.depthTexture; this.u.tSunDZ.value = this.sunD.texture;
   }
   draw(scene, target, vp, clear = true, face) {
     const { gl } = this; if (vp) this.u.uVP.value.copy(vp);
     gl.setRenderTarget(target, face); if (clear) gl.clear(true, true, false); gl.render(scene, this.dummy);
   }
-  renderSunStatic() { for (const t of [this.sun0, this.sun1, this.sunZ]) this.draw(this.shade, t, this.u.uSunVP.value); }
+  #shadow(scene, target, vp) { this.gl.setClearColor(0xffffff, 1); this.draw(scene, target, vp); this.gl.setClearColor(0, 1); }
+  renderSunStatic() { this.#shadow(this.shade, this.sunS, this.u.uSunSVP.value); }
   renderSunDynamic(center, radius) {
     const { x, y } = this.#sunBasis(), n = this.q.sunD, h = Math.min(150, Math.max(24, radius)), s = (2 * h) / n; // 1 texel ごとに動かして影の縁の揺れを防ぐ
     const cx = Math.round(center.dot(x) / s) * s, cy = Math.round(center.dot(y) / s) * s;
-    this.u.uSunDK.value.set((2 * h) / this.sunSpan, 1 / n, 0);
+    this.u.uSunD.value.set(2 * h, n, this.sunSpan);
     this.u.uSunDVP.value.copy(this.#ortho(cx, cy, h, h, ...this.sunRange));
-    this.draw(this.dynShade, this.sunD, this.u.uSunDVP.value);
+    this.#shadow(this.dynShade, this.sunD, this.u.uSunDVP.value);
   }
 
   // -------------------------------------------------------------- ドミノの接地影
@@ -283,7 +286,7 @@ export class Engine {
   }
   render(cam, w, h, opt = {}) {
     this.gl.info.reset(); this.setCamera(cam, w, h, opt.jitter);
-    const T = this.u.uDay; T.value = this.day; this.u.uJit.value = opt.noise ?? 0;
+    this.u.uDay.value = this.day; this.u.uSunK.value = this.sunK; this.u.uJit.value = opt.noise ?? 0;
     const dist = cam.eye.distanceTo(cam.target); this.renderSunDynamic(cam.target, dist * Math.tan((cam.fov * Math.PI) / 360) * Math.max(1, w / h) * 1.7 + 12);
     this.renderFootprints();
     if (this.q.mirror && cam.eye.y > 0) { this.items.forEach((it, i) => { if (it.lite) it.lite.visible = this.flipVisible[i]; }); this.renderMirror(w, h); this.VP.multiplyMatrices(this.view.projectionMatrix, this.view.matrixWorldInverse); this.u.uVP.value.copy(this.VP); } else this.u.uMirror.value.w = 0;
