@@ -6,6 +6,7 @@
 import { MELODY, freq } from '../machine/stage8.js';
 import { rng } from '../machine/vec.js';
 import { SURFACES } from '../tape/recorder.js';
+import { AT } from '../live/kinds.js';
 
 /** 素材の組 → 固有振動。f: Hz  a: 強さ  t: 減衰時間(秒)  c: 接触時間(ミリ秒)  g: 音量  j: その音量になる力積  wet: 残響に送る量 */
 const V = (f, a, t, c, g, j, o = {}) => ({ f, a, t, c, g, j, ...o });
@@ -31,6 +32,12 @@ const VOICES = {
   bowl: V([1255, 2772, 4520, 6710], [1, 0.65, 0.4, 0.2], [1.15, 0.7, 0.4, 0.2], 0.07, 0.3, 2000, { wet: 0.5, beat: 2.1 }),
   paper: V([310, 655, 1240], [0.7, 0.6, 0.3], [0.05, 0.035, 0.02], 1.2, 0.34, 900, { hiss: 0.8 }),
   pin: V([1905, 3320, 4790], [1, 0.7, 0.4], [0.03, 0.022, 0.014], 0.1, 0.14, 100),
+  knob: V([720, 1480, 2350, 3700], [0.8, 1, 0.6, 0.3], [0.018, 0.014, 0.009, 0.006], 0.25, 0.26, 600, { spread: 0.08, n: 3 }), // 木の球
+  dull: V([96, 172, 318, 560, 905], [0.8, 0.9, 0.75, 0.4, 0.18], [0.045, 0.038, 0.026, 0.015, 0.009], 1.6, 0.31, 1900, { spread: 0.06, n: 3 }), // ゴムの球
+  pong: V([1160, 1980, 3350, 5200, 7600], [1, 0.7, 0.5, 0.35, 0.2], [0.0085, 0.007, 0.005, 0.0035, 0.002], 0.3, 0.36, 480, { spread: 0.05, n: 4 }), // 空洞の殻
+  china: V([1480, 2630, 4120, 6050, 8200], [0.8, 1, 0.7, 0.5, 0.3], [0.13, 0.1, 0.07, 0.045, 0.03], 0.07, 0.2, 900, { n: 3, spread: 0.06, wet: 0.4 }), // 花びん・カップ・鉢
+  pane: V([1120, 2090, 3370, 5120], [1, 0.8, 0.5, 0.3], [0.06, 0.045, 0.03, 0.018], 0.12, 0.2, 900, { n: 2, spread: 0.05, wet: 0.35 }), // 窓ガラス・電球
+  floor: V([84, 142, 236, 410, 720, 1240], [1, 0.9, 0.7, 0.45, 0.3, 0.15], [0.09, 0.07, 0.05, 0.034, 0.022, 0.014], 0.7, 0.5, 5200, { n: 2 }), // 床板
   spark: V([6200, 9100], [0.3, 0.2], [0.002, 0.002], 0.03, 0.05, 100, { hiss: 1.2 }),
 };
 /** ぶつかった 2 つの素材(名前順)→ 音色 */
@@ -39,6 +46,22 @@ const PAIR = {
   'wood|wood': 'knock', 'steel|wood': 'wood', 'rail|steel': 'rail', 'gong|steel': 'gong', 'cup|wood': 'cup', 'cup|felt': 'soft', 'felt|glass': 'soft', 'glass|glass': 'glass', 'glass|wood': 'glassWood', 'funnel|glass': 'funnel', 'glass|tin': 'tin',
   'tin|wood': 'clunk', 'desk|tin': 'clunk', 'steel|steel': 'click', 'bell|steel': 'bell', 'copper|steel': 'bowl', 'scroll|scroll': 'paper',
 };
+
+/** 足した球が触れた物 → その物の鳴り方。名前順の組(PAIR)に無いときに使う */
+const STRUCK = {
+  desk: 'wood', wood: 'wood', block: 'block', domino: 'tock', cup: 'cup', felt: 'soft', book: 'soft', rug: 'soft', wall: 'soft', floor: 'floor', ceramic: 'china', pane: 'pane', metal: 'pin', brass: 'pin', bell: 'bell', gong: 'gong', tin: 'tin', funnel: 'funnel', copper: 'bowl', rail: 'rail', steel: 'click', glass: 'glass', ball: 'knob', rubber: 'dull', pong: 'pong', scroll: 'paper',
+};
+/** 球そのものの鳴り方と、相手を鳴らす力。やわらかい球は長く触れているので、相手の高い振動を起こせない(low より上を削る) */
+const OWN = { steel: { hit: 1 }, glass: { v: 'glass', own: 0.7, hit: 0.9 }, ball: { v: 'knob', own: 1, hit: 0.75, low: 5200 }, rubber: { v: 'dull', own: 1, hit: 0.5, low: 780 }, pong: { v: 'pong', own: 1, hit: 0.5, low: 4200 }, finger: { hit: 0.75, low: 2600 } };
+/** ぶつかった出来事 → 鳴らす音の一覧 [{ v 音色, g 強さ, k 高さの倍率, wet 残響, low 削る高さ }] */
+export function voicesOf(e) {
+  const pair = [e.sa, e.sb].sort().join('|'), out = [], add = (v, j, o = {}) => { const d = VOICES[v], g = d.g * Math.min(1.7, (j / d.j) ** 0.72) * (o.hit ?? 1); if (g >= 0.012) out.push({ v, g, k: 1, wet: d.wet, ...o }); }, bar = e.na ?? e.nb ?? 0;
+  if (pair === 'bar|steel') return [{ v: `bar${bar}`, g: 0.21, k: 1, wet: 0.45 }];
+  if (PAIR[pair]) { const v = PAIR[pair], big = /^grow(\d)/.exec(e.a) ?? /^grow(\d)/.exec(e.b); add(v, e.j, { k: big && v === 'block' ? 1.5 / 1.2 ** +big[1] : 1 }); return out; }
+  let [A, B] = [e.sa, e.sb]; if (!OWN[A] || (OWN[B] && A === 'steel')) [A, B] = [B, A]; const o = OWN[A]; if (!o) return out; // A: 当たりに行った球(か指)  B: 相手
+  if (B === 'bar') out.push({ v: `bar${bar}`, g: 0.21 * o.hit * Math.min(1, (e.j / 900) ** 0.6), k: 1, wet: 0.45, low: o.low }); else if (STRUCK[B]) add(STRUCK[B], e.j, { hit: o.hit, low: o.low });
+  if (o.v && !(B === A)) add(o.v, e.j, { hit: o.own }); return out;
+}
 
 const norm = (a, peak = 1) => { let m = 1e-9; for (const x of a) m = Math.max(m, Math.abs(x)); for (let i = 0; i < a.length; i++) a[i] *= peak / m; return a; };
 /** 減衰する正弦波を足し合わせる。接触時間 c の半正弦の力で叩いたときの、各振動の起こりやすさも掛ける */
@@ -79,6 +102,7 @@ const ROLL = {
   rail: { modes: [[610, 0.0032, 0.7], [1340, 0.0036, 0.9], [2470, 0.0028, 0.9], [3900, 0.0021, 0.7], [5610, 0.0015, 0.5]], density: 6200, g: 0.3, ref: 115, lo: 1100, hi: 8200, p: 1.1 },
   wood: { modes: [[190, 0.006, 0.8], [330, 0.005, 1], [620, 0.003, 0.7], [1150, 0.002, 0.4], [2100, 0.0014, 0.2]], density: 2600, g: 0.22, ref: 55, lo: 420, hi: 2900, p: 1.2 },
   funnel: { modes: [[412, 0.03, 0.4], [908, 0.024, 0.6], [1583, 0.014, 0.6], [2446, 0.007, 0.5], [3490, 0.004, 0.3]], density: 3200, g: 0.17, ref: 60, lo: 700, hi: 4600, p: 1.2 },
+  hollow: { modes: [[820, 0.004, 0.8], [1650, 0.003, 1], [2900, 0.002, 0.7], [4700, 0.0014, 0.4]], density: 1500, g: 0.15, ref: 60, lo: 900, hi: 5200, p: 1.2 },
   paper: { modes: [[1800, 0.0016, 1], [3600, 0.001, 0.8], [900, 0.002, 0.4]], density: 9000, g: 0.34, ref: 120, lo: 1500, hi: 6500, p: 1 },
 };
 
@@ -92,11 +116,7 @@ export class Sound {
       if (e.t < 100) continue;
       if (e.type === 'circuit') { if (e.on) list.push({ t: e.t, v: 'spark', g: 0.035, x: e.x, z: e.z }); continue; }
       if (e.type !== 'hit') continue;
-      const pair = [e.sa, e.sb].sort().join('|');
-      if (pair === 'bar|steel') { list.push({ t: e.t, v: `bar${e.na ?? e.nb ?? 0}`, g: 0.21, x: e.x, z: e.z, wet: 0.45 }); continue; }
-      const v = PAIR[pair]; if (!v) continue;
-      const d = VOICES[v], big = /^grow(\d)/.exec(e.a) ?? /^grow(\d)/.exec(e.b), g = d.g * Math.min(1.7, (e.j / d.j) ** 0.72); if (g < 0.012) continue;
-      list.push({ t: e.t, v, g, x: e.x, z: e.z, k: big && v === 'block' ? 1.5 / 1.2 ** +big[1] : 1, wet: d.wet });
+      if (e.sa === 'bar' || e.sb === 'bar' || PAIR[[e.sa, e.sb].sort().join('|')]) for (const o of voicesOf(e)) list.push({ t: e.t, x: e.x, z: e.z, ...o });
     }
     list.sort((a, b) => a.t - b.t);
     // 同じ瞬間の同じ音はまとめる(音の強さは二乗和で足す)
@@ -132,9 +152,18 @@ export class Sound {
 
   /** テープの時刻 t(ミリ秒)から、速さ rate で鳴らしはじめる。at はその瞬間の音声時計の時刻。pitch は音の高さの倍率(スロー再生では低くなる) */
   play(t, rate, { at = this.ctx.currentTime + 0.06, pitch = 1 } = {}) {
-    this.stop(); if (!this.ctx) return; const { ctx } = this, dry = ctx.createGain(), wet = ctx.createGain(); dry.connect(this.mix); wet.connect(this.wet);
-    const L = (this.live = { t0: t, at, rate, pitch, dry, wet, i: this.list.findIndex((e) => e.t >= t - 0.5), step: Math.max(0, Math.ceil(t / this.every)), rolls: {} }); if (L.i < 0) L.i = this.list.length;
-    for (const k in this.loops) { const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(), p = ctx.createStereoPanner(); s.buffer = this.loops[k]; s.loop = true; f.type = 'lowpass'; f.Q.value = 0.3; f.frequency.value = ROLL[k].lo; g.gain.value = 0; s.connect(f).connect(g).connect(p); p.connect(dry); const w = ctx.createGain(); w.gain.value = 0.25; p.connect(w).connect(wet); s.playbackRate.value = pitch; s.start(at, 0.1); L.rolls[k] = { s, f, g, p }; }
+    this.stop(); if (!this.ctx) return; const L = this.#open(Object.keys(this.levels), at, pitch); Object.assign(L, { t0: t, at, rate, pitch, i: this.list.findIndex((e) => e.t >= t - 0.5), step: Math.max(0, Math.ceil(t / this.every)) }); if (L.i < 0) L.i = this.list.length;
+  }
+  /** 出口を作り、転がる音(kinds)を音量 0 で回しはじめる */
+  #open(kinds, at, pitch) {
+    const { ctx } = this, dry = ctx.createGain(), wet = ctx.createGain(); dry.connect(this.mix); wet.connect(this.wet); const L = (this.live = { dry, wet, rolls: {} });
+    for (const k of kinds) { const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(), p = ctx.createStereoPanner(); s.buffer = this.loops[k]; s.loop = true; f.type = 'lowpass'; f.Q.value = 0.3; f.frequency.value = ROLL[k].lo; g.gain.value = 0; s.connect(f).connect(g).connect(p); p.connect(dry); const w = ctx.createGain(); w.gain.value = 0.25; p.connect(w).connect(wet); s.playbackRate.value = pitch; s.start(at, 0.1); L.rolls[k] = { s, f, g, p }; }
+    return L;
+  }
+  /** 1 つ鳴らす */
+  #ring(L, e, i, at, pan, pitch) {
+    const { ctx } = this, B = this.bufs[e.v], s = ctx.createBufferSource(), g = ctx.createGain(), p = ctx.createStereoPanner(), [lr, near] = pan(e.x, e.z); s.buffer = B[(Math.imul(i + 1, 2654435761) >>> 8) % B.length]; s.playbackRate.value = (e.k ?? 1) * pitch;
+    g.gain.value = e.g * (0.55 + 0.45 * near); p.pan.value = lr * 0.75; if (e.low) { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.Q.value = 0.4; f.frequency.value = e.low; s.connect(f).connect(g); } else s.connect(g); g.connect(p); p.connect(L.dry); const w = ctx.createGain(); w.gain.value = (e.wet ?? 0.22) * (1.3 - 0.5 * near); p.connect(w).connect(L.wet); s.start(at);
   }
   stop() {
     const L = this.live; if (!L) return; this.live = null; const now = this.ctx.currentTime;
@@ -144,11 +173,28 @@ export class Sound {
   update(pan, ahead = 0.28) {
     const L = this.live; if (!L) return; const { ctx } = this, until = L.t0 + (ctx.currentTime + ahead - L.at) * 1000 * L.rate, when = (t) => L.at + (t - L.t0) / 1000 / L.rate;
     for (; L.i < this.list.length && this.list[L.i].t < until; L.i++) {
-      const e = this.list[L.i], B = this.bufs[e.v], s = ctx.createBufferSource(), g = ctx.createGain(), p = ctx.createStereoPanner(), [lr, near] = pan(e.x, e.z); s.buffer = B[(Math.imul(L.i + 1, 2654435761) >>> 8) % B.length]; s.playbackRate.value = (e.k ?? 1) * L.pitch;
-      g.gain.value = e.g * (0.55 + 0.45 * near); p.pan.value = lr * 0.75; s.connect(g).connect(p); p.connect(L.dry); const w = ctx.createGain(); w.gain.value = (e.wet ?? 0.22) * (1.3 - 0.5 * near); p.connect(w).connect(L.wet); s.start(Math.max(ctx.currentTime, when(e.t)));
+      const e = this.list[L.i]; this.#ring(L, e, L.i, Math.max(ctx.currentTime, when(e.t)), pan, L.pitch);
     }
     const N = this.levels.rail.length, hop = Math.max(1, Math.round(2 * L.rate)); // 20 ミリ秒ごとに、転がる音の大きさと高さを動かす
     for (; L.step < N && L.step * this.every < until; L.step += hop) for (const k in L.rolls) { const v = this.levels[k][L.step], r = L.rolls[k], w = Math.max(ctx.currentTime, when(L.step * this.every)); const q = ROLL[k]; r.g.gain.setTargetAtTime(q.g * Math.min(1.5, v ** q.p), w, 0.014); r.f.frequency.setTargetAtTime(q.lo + (q.hi - q.lo) * Math.min(1.2, v), w, 0.03); }
     if (L.step >= N && !L.done) { L.done = true; for (const k in L.rolls) L.rolls[k].g.gain.setTargetAtTime(0, Math.max(ctx.currentTime, when(N * this.every)), 0.05); }
+  }
+
+  // ------------------------------------------------------------ 触って遊ぶとき: 起きた瞬間に鳴らす
+  begin(rate) { this.stop(); if (!this.ctx) return; const L = this.#open(Object.keys(ROLL), this.ctx.currentTime, 1); L.now = true; L.n = 0; L.ring = new Map(); L.scroll = 0; this.setRate(rate); }
+  setRate(rate) { const L = this.live; if (!L?.now) return; L.pitch = Math.max(0.35, Math.min(1, rate)); for (const k in L.rolls) L.rolls[k].s.playbackRate.setTargetAtTime(L.pitch, this.ctx.currentTime, 0.03); }
+  /** 裏方から届いた出来事を鳴らす。e.at は、その回の計算の始まりから何ミリ秒めか */
+  strike(events, rate, pan) {
+    const L = this.live; if (!L?.now || !this.on) return; const { ctx } = this, now = ctx.currentTime, list = [];
+    for (const e of events) {
+      const at = Math.min(80, (e.at ?? 0) / Math.max(0.1, rate || 1)) / 1000; if (e.type === 'circuit') { if (e.on) list.push({ v: 'spark', g: 0.035, x: e.x, z: e.z, at }); continue; } if (e.type !== 'hit') continue;
+      for (const o of voicesOf(e)) { const p = list.find((q) => q.v === o.v && Math.abs(q.at - at) < 0.004 && Math.abs(q.x - e.x) < 12); if (p) p.g = Math.hypot(p.g, o.g); else list.push({ ...o, x: e.x, z: e.z, at }); }
+    }
+    list.sort((a, b) => b.g - a.g); for (const e of list.slice(0, 26)) { const last = L.ring.get(e.v); if (last && now - last.t < 0.03 && e.g < last.g * 0.35) continue; L.ring.set(e.v, { t: now, g: e.g }); this.#ring(L, e, L.n++, now + 0.008 + e.at, pan, L.pitch); } // 大きな音の直後の、ごく小さな同じ音は聞こえない
+  }
+  /** 転がる音の大きさを、いまの速さに合わせる */
+  roll(H, rate, pan) {
+    const L = this.live; if (!L?.now) return; void pan; const now = this.ctx.currentTime, set = (k, sp) => { const q = ROLL[k], r = L.rolls[k], v = rate > 0 ? sp / q.ref : 0; if (v === r.v) return; r.v = v; r.g.gain.setTargetAtTime(q.g * Math.min(1.5, v ** q.p), now, v > 0 ? 0.02 : 0.035); r.f.frequency.setTargetAtTime(q.lo + (q.hi - q.lo) * Math.min(1.2, v), now, 0.03); };
+    set('rail', H[AT.rail]); set('wood', H[AT.wood]); set('funnel', H[AT.funnel]); set('hollow', H[AT.hollow]); set('paper', Math.max(0, H[AT.scrollV]));
   }
 }

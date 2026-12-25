@@ -25,11 +25,12 @@ async function boot() {
   player.scale = 0.5; for (const t of [0, 10600, 21600, 26000]) { player.t = t; player.playing = true; player.clock = { t, p: performance.now() + 1e6, rate: 0 }; player.frame(performance.now() + t); await breathe(); } player.playing = false; player.clock = null; player.t = -3200; player.scale = touch ? 0.75 : 1; player.still = 0; player.last = 0; player.frames.length = 0;
   progress(1, '準備ができました'); player.start(); cover.classList.add('live'); $('#load').hidden = true; $('#ready').hidden = false;
 
-  const start = (withSound) => {
-    sound.on = withSound; try { const C = window.AudioContext ?? window.webkitAudioContext, ctx = new C({ latencyHint: 'interactive' }); sound.connect(ctx); ctx.resume().then(() => { if (player.playing) player.seek(player.t); }); } catch (e) { console.warn('音は使えません', e); }
-    cover.classList.add('gone'); setTimeout(() => { cover.hidden = true; }, 1000); ui.show(); ui.wake = -1e9; player.play(); canvas.focus({ preventScroll: true });
+  setTimeout(() => player.prepare().catch(() => {}), 400); // 触って遊ぶための計算を、裏で用意しておく
+  const start = (withSound, touchIt = false) => {
+    sound.on = withSound; try { const C = window.AudioContext ?? window.webkitAudioContext, ctx = new C({ latencyHint: 'interactive' }); sound.connect(ctx); ctx.resume().then(() => { if (player.playing) player.seek(player.t); else if (player.live) sound.begin(player.live.rate); }); } catch (e) { console.warn('音は使えません', e); }
+    cover.classList.add('gone'); setTimeout(() => { cover.hidden = true; }, 1000); ui.show(); if (touchIt) ui.play(); else { ui.wake = -1e9; player.play(); } canvas.focus({ preventScroll: true });
   };
-  $('#go').addEventListener('click', () => start(true)); $('#mute').addEventListener('click', () => start(false));
+  $('#go').addEventListener('click', () => start(true)); $('#mute').addEventListener('click', () => start(false)); $('#play').addEventListener('click', () => start(true, true));
   document.addEventListener('visibilitychange', () => { if (document.hidden) { player.pause(); sound.ctx?.suspend(); } else sound.ctx?.resume(); });
   addEventListener('resize', () => { player.resize(); }); if (q.has('dev')) Object.assign(window, { player, ui, engine, sound });
 }

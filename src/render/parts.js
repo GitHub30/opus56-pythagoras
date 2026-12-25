@@ -1,6 +1,7 @@
 // 部品 1 つ 1 つを立体にして、静止物・動くもの・部屋・ガラスに仕分ける
 import { Writer, TAU, norm, cross } from './geometry.js';
 import { materialOf, TABLE, NAMES } from './materials.js';
+import { MAX } from '../live/kinds.js';
 
 const DENSITY = { desk: 9, machine: 11, prop: 9, room: 1.6, wall: 0.8 };
 const longest = (s) => (s[0] >= s[1] && s[0] >= s[2] ? 'x' : s[1] >= s[2] ? 'y' : 'z');
@@ -10,6 +11,7 @@ export function bodyIndex(world) {
   let n = 1;
   for (const b of world.bodies) if (b.type !== 'fixed') map.set(b.id, n++);
   map.set('~wheel', n++); map.set('~roll', n++); map.set('~world', n++); // 滑車、巻物の軸、動かない目印
+  for (let i = 0; i < MAX; i++) map.set(`~ball${i}`, n++); // 触って遊ぶときに足す球の枠
   map.count = n;
   return map;
 }

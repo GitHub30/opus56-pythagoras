@@ -3,8 +3,8 @@
 // 並び: "KOTO" | ヘッダー長(u32) | ヘッダー JSON | 4 バイト境界から各配列
 import { fitHermite, fitLinear } from './fit.js';
 
-const POS_V = 0.02 / 1000; // 位置の傾きの刻み(cm / ms)
-const ROT_T = 1 / 12000; // 回転の傾きの刻み(区間長を掛けた値)
+export const POS_V = 0.02 / 1000; // 位置の傾きの刻み(cm / ms)
+export const ROT_T = 1 / 12000; // 回転の傾きの刻み(区間長を掛けた値)
 
 export function encodeTape(rec) {
   const parts = [], head = { ms: rec.ms, bodies: [], scalars: [], rolls: [], events: rec.events, meta: rec.meta ?? {} };
@@ -48,7 +48,7 @@ export class Tape {
   constructor(buffer) {
     const dv = new DataView(buffer), len = dv.getUint32(4, true);
     const h = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 8, len))), o = 8 + len;
-    this.ms = h.ms; this.events = h.events; this.meta = h.meta;
+    this.buffer = buffer; this.ms = h.ms; this.events = h.events; this.meta = h.meta;
     this.bodies = h.bodies.map((b) => ({
       id: b.id, np: b.np, nr: b.nr, ip: 0, ir: 0,
       pt: new Uint16Array(buffer, o + b.pt, b.np), pv: new Float32Array(buffer, o + b.pv, b.np * 3), pa: new Int16Array(buffer, o + b.pa, (b.np - 1) * 3), pb: new Int16Array(buffer, o + b.pb, (b.np - 1) * 3),

@@ -129,9 +129,10 @@ export class Extras {
     add(this.glass, stem, shell(THREE.FrontSide, 2), 0); add(this.glass, g, shell(THREE.BackSide, 1), 1); add(this.glass, g, shell(THREE.FrontSide, 1), 2);
   }
 
-  update(t) {
+  /** s: 巻物のほどけた長さ */
+  update(s) {
     const e = this.e, D = e.bodyData, T = e.lampT, x = T / 2700;
-    const s = e.tape.scalar('scroll', t), [a, b, c, ph] = this.#scrollAt(s), r = e.idx.get('~roll') * 4; D.set([a, b, c], r); D.set([Math.sin(ph / 2), 0, 0, Math.cos(ph / 2)], e.nb * 4 + r);
+    const [a, b, c, ph] = this.#scrollAt(s), r = e.idx.get('~roll') * 4; D.set([a, b, c], r); D.set([Math.sin(ph / 2), 0, 0, Math.cos(ph / 2)], e.nb * 4 + r);
     this.#ropeAt();
     // 黒体の色(赤→橙→電球色)。明るさは可視域の放射なので温度のおよそ 9 乗で増える
     const g = x > 0.28 ? 420 * x ** 9 : 0; this.fil.value.set(g, g * 0.62 * Math.min(1, x ** 2.6), g * 0.27 * Math.min(1, x ** 5.5), 0);

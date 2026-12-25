@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { HEAD, VERT, FRAG, GLASS_FRAG, SKY_FRAG, DEPTH_VERT, DEPTH_FRAG, LIGHT } from './glsl.js';
 import { buildParts } from './parts.js';
-import { NAMES, TABLE, GLASS } from './materials.js';
+import { NAMES, TABLE, GLASS, materialOf } from './materials.js';
 import { noiseVolume, colorTable, footprintTable, FOOT, GLASS_TINT } from './lut.js';
 import { DOMINO } from '../machine/stage2.js';
 import { SUN, SUN_L, SKY_L, LAMP_C, LAMP_I, WINDOW, PROBES, ATLAS } from './light.js';
@@ -10,9 +10,12 @@ import { ROOM } from '../machine/dress.js';
 import { DESK } from '../machine/world.js';
 import { Post } from './post.js';
 import { Extras } from './extras.js';
+import { Balls } from './balls.js';
+import { AT, HEAD as TOP, STRIDE, BALL, MAX } from '../live/kinds.js';
 
 const M4 = THREE.Matrix4, V3 = THREE.Vector3;
 const tex = (data, w, h, format, type, opt = {}) => { const t = new THREE.DataTexture(data, w, h, format, type); t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; Object.assign(t, opt); t.needsUpdate = true; return t; };
+const NFIX = 14, NSPH = NFIX + MAX; // 装置の球の数と、足した球まで含めた枠の数
 const ENV = { n: 8, x0: -105, dx: 30, y: 17 };
 
 export const QUALITY = {
@@ -64,7 +67,7 @@ export class Engine {
     const [nx, ny, nz] = PROBES.size, pr = new THREE.Data3DTexture(probes, nx, ny, nz * 6); pr.format = THREE.RGBAFormat; pr.type = THREE.HalfFloatType; pr.minFilter = pr.magFilter = THREE.LinearFilter; pr.needsUpdate = true;
     const nb = (this.nb = this.parts.idx.count); this.bodyData = new Float32Array(nb * 2 * 4); this.bodyX = new Float32Array(nb * 4);
     for (let i = 0; i < nb; i++) { this.bodyData[(nb + i) * 4 + 3] = 1; this.bodyX[i * 4 + 3] = -1; }
-    const sph = Array.from({ length: 14 }, () => new THREE.Vector4(0, -999, 0, 0.1)), sphC = Array.from({ length: 14 }, () => new THREE.Vector4());
+    const sph = Array.from({ length: NSPH }, () => new THREE.Vector4(0, -999, 0, 0.1)), sphC = Array.from({ length: NSPH }, () => new THREE.Vector4());
     const lut = tex(colorTable(), 256, 4, THREE.RGBAFormat, THREE.FloatType);
     const W = WINDOW;
     this.u = {
@@ -78,15 +81,15 @@ export class Engine {
       uRoomA: { value: new THREE.Vector4(ROOM.x0, ROOM.y0, ROOM.z0, 0) }, uRoomB: { value: new THREE.Vector4(ROOM.x1, ROOM.y1, ROOM.z1, 0) }, uDesk: { value: new THREE.Vector4(DESK.w / 2, DESK.d / 2, 0, 0) },
       tEnv: { value: null }, uEnvX: { value: new THREE.Vector4(ENV.x0, ENV.dx, ENV.n, ENV.y) },
       tSunS: { value: null }, tSunSZ: { value: null }, tSunD: { value: null }, tSunDZ: { value: null }, uSunSVP: { value: new M4() }, uSunDVP: { value: new M4() }, uSunS: { value: new V3() }, uSunD: { value: new V3() }, uSunX: { value: new V3() }, uSunY: { value: new V3() }, tSunMap: { value: sun }, tSunDesk: { value: desk },
-      uSph: { value: sph }, uSphC: { value: sphC }, uSphF: { value: new Float32Array(14).fill(-999) }, uSphN: { value: 14 },
+      uSph: { value: sph }, uSphC: { value: sphC }, uSphF: { value: new Float32Array(NSPH).fill(-999) }, uSphN: { value: NFIX },
       tDeskAO: { value: null }, uDeskAO: { value: new THREE.Vector4(-DESK.w / 2, -DESK.d / 2, 1 / DESK.w, 1 / DESK.d) },
       tMirror: { value: null }, uMirror: { value: new THREE.Vector4(1, 0, 0, 0) }, uMirrorVP: { value: new M4() },
     };
-    this.defines = { FLOOR: `${NAMES.indexOf('floor')}.`, DYE: `${NAMES.indexOf('paint')}.`, BOOK: `${NAMES.indexOf('book')}.`, LAMPI: `${LAMP_I}.` };
+    this.defines = { FLOOR: `${NAMES.indexOf('floor')}.`, DYE: `${NAMES.indexOf('paint')}.`, BOOK: `${NAMES.indexOf('book')}.`, LAMPI: `${LAMP_I}.`, NSPH, NFIX };
   }
 
-  material(frag, { cls = 2, dynamic = false, lite = false, ...rest } = {}) {
-    const defines = { ...this.defines, CLS: cls }; if (dynamic) defines.DYNAMIC = 1; if (lite) defines.LITE = 1;
+  material(frag, { cls = 2, dynamic = false, lite = false, free = false, ...rest } = {}) {
+    const defines = { ...this.defines, CLS: cls }; if (dynamic) defines.DYNAMIC = 1; if (lite) defines.LITE = 1; if (free) defines.FREE = 1;
     return new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: rest.vert ?? VERT, fragmentShader: frag, uniforms: { ...this.u, ...rest.uniforms }, defines, side: rest.side ?? THREE.FrontSide, transparent: !!rest.transparent, depthWrite: rest.depthWrite ?? !rest.transparent, ...(rest.transparent ? { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor } : { blending: THREE.NoBlending }) }); // alpha は奥行きなので、半透明のものは書き換えない
   }
 
@@ -112,7 +115,7 @@ export class Engine {
       let u = Math.min(1, Math.max(0, stat.U[i * 2] / cw)), v = Math.min(1, Math.max(0, stat.U[i * 2 + 1] / ch)); if (yt & 0x8000) [u, v] = [v, u];
       stat.LM[i * 2] = x + 0.5 + u * (w - 1); stat.LM[i * 2 + 1] = y + 0.5 + v * (h - 1);
     }
-    this.u.tRange.value = tex(Float32Array.from(ranges, (x) => x / 65535), 2, ranges.length / 8, THREE.RGBAFormat, THREE.FloatType);
+    this.floors = this.#floors(stat, ranges); this.u.tRange.value = tex(Float32Array.from(ranges, (x) => x / 65535), 2, ranges.length / 8, THREE.RGBAFormat, THREE.FloatType);
     const attr = this.#geometry(stat, false), scene = (this.scene = new THREE.Scene()), lite = (this.lite = new THREE.Scene()), shade = (this.shade = new THREE.Scene()), glass = (this.glass = new THREE.Scene());
     for (const s of [scene, lite, shade, glass]) s.matrixWorldAutoUpdate = false;
     this.items = [];
@@ -135,6 +138,18 @@ export class Engine {
         this.items.push(item);
       }
     }
+  }
+
+  /** 床と敷物の上面が、展開図のどこに焼き込まれているか: 場所 (x, z) → 展開図の位置(1 次式)と、明るさの範囲。床に落ちた球を照らすのに使う */
+  #floors(stat, ranges) {
+    const out = { u: [], v: [], a: [], b: [] };
+    for (const name of ['floor', 'rug']) {
+      const m = NAMES.indexOf(name), by = new Map(); for (let i = 0; i < stat.n; i++) if (stat.M[i] === m && stat.N[i * 3 + 1] > 0.999) by.set(stat.C[i], (by.get(stat.C[i]) ?? []).concat(i));
+      const [c, list] = [...by].map(([c, L]) => { const x = L.map((i) => stat.P[i * 3]); return [c, L, Math.max(...x) - Math.min(...x)]; }).sort((p, q) => q[2] - p[2])[0]; // いちばん広い面
+      const fit = (k, size) => { const A = Array.from({ length: 3 }, () => [0, 0, 0, 0]); for (const i of list) { const r = [stat.P[i * 3], stat.P[i * 3 + 2], 1, stat.LM[i * 2 + k] / size]; for (let p = 0; p < 3; p++) for (let q = 0; q < 4; q++) A[p][q] += r[p] * r[q]; } // 最小二乗
+        for (let p = 0; p < 3; p++) for (let q = 0; q < 3; q++) if (q !== p) { const f = A[q][p] / A[p][p]; for (let z = p; z < 4; z++) A[q][z] -= f * A[p][z]; } return new THREE.Vector4(A[0][3] / A[0][0], A[1][3] / A[1][1], A[2][3] / A[2][2], 0); };
+      const R = (k) => new THREE.Vector4(...[0, 1, 2, 3].map((z) => ranges[c * 8 + k + z] / 65535)); out.u.push(fit(0, ATLAS.width)); out.v.push(fit(1, ATLAS.height)); out.a.push(R(0)); out.b.push(R(4));
+    } return out;
   }
 
   // -------------------------------------------------------------- 動くもの
@@ -161,13 +176,14 @@ export class Engine {
       if (b.ball || /^cradle/.test(b.id)) {
         const k = this.spheres.length, r = b.ball?.r ?? 1.1, glass = v.mat === 'glass', paint = v.look === 'lacquerRed';
         const c = glass ? GLASS_TINT[GLASS[v.look]].map((x) => 0.25 + 0.75 * x ** 0.6) : paint ? TABLE.lacquerRed.a : TABLE[v.look]?.a ?? [0.6, 0.6, 0.6];
-        this.spheres.push({ id: b.id, y0: b.pos[1], i, r, k }); this.u.uSph.value[k].w = r; this.u.uSphC.value[k].set(...c, k + (glass ? 40 : paint ? 20 : 0));
+        this.spheres.push({ id: b.id, y0: b.pos[1], i, r, k }); this.u.uSph.value[k].w = r; this.u.uSphC.value[k].set(...c, glass ? 2 : paint ? 1 : 0);
         this.bodyX.set([0, 0, r, k], i * 4);
       } else if (/^(dom|grow)\d/.test(b.id)) {
-        const s = v.size; this.bodyX.set([s[1], 0, 0, -1], i * 4); this.dominoes.push({ i, size: s });
+        const s = v.size, [mat, tint] = materialOf(v); this.bodyX.set([s[1], tint + (NAMES[mat] === 'grow' ? 256 : 0), 0, -1], i * 4); // 高さと染料の番号(球に映る札の色)
+         this.dominoes.push({ i, size: s });
       }
     }
-    this.wheel = idx.get('~wheel'); this.idx = idx; this.setTape(this.tape);
+    this.wheel = idx.get('~wheel'); this.idx = idx; this.setTape(this.tape); this.balls = new Balls(this);
   }
   /** 軌道テープを差し替える(重力を変えた実験) */
   setTape(tape) { this.tape = tape; this.tracks = tape.bodies.map((b) => ({ b, i: this.idx.get(b.id) })); }
@@ -184,17 +200,28 @@ export class Engine {
 
   /** t: ミリ秒(基準の重力での時刻) */
   setTime(t) {
-    this.time = t;
-    const D = this.bodyData, n = this.idx.count, p = [0, 0, 0], q = [0, 0, 0, 1];
+    this.time = t; this.balls?.clear();
+    const D = this.bodyData, n = this.nb, p = [0, 0, 0], q = [0, 0, 0, 1], S = (id) => this.tape.scalar(id, t);
     for (const { b, i } of this.tracks) { this.tape.position(b, t, p); this.tape.rotation(b, t, q); D.set(p, i * 4); D.set(q, (n + i) * 4); }
-    const [wx, wy, wz, wr] = this.world.marks.wheel, a = (this.tape.scalar('rope', t) - this.tape.scalar('rope', 0)) / wr;
+    this.#settle(S('rope') - this.tape.scalar('rope', 0), S('lampT'), S('scroll'));
+  }
+  /** その場で動いている装置の姿を写す。H は裏方(Worker)が並べた数、dt は前のコマからの秒数 */
+  setLive(H, dt = 0.016) {
+    const D = this.bodyData, n = this.nb, end = H.length - MAX * BALL; let i = 1;
+    for (let o = TOP; o < end; o += STRIDE, i++) { for (let c = 0; c < 3; c++) D[i * 4 + c] = H[o + c]; for (let c = 0; c < 4; c++) D[(n + i) * 4 + c] = H[o + 3 + c]; }
+    this.balls.update(H, end, dt); const b = (this.bucket ??= this.world.bodies.find((x) => x.id === 'bucket')), S = this.tape;
+    this.#settle(S.scalar('rope', 900) - S.scalar('rope', 0) - (b.pos[1] - D[this.idx.get('bucket') * 4 + 1]), H[AT.lampT], H[AT.scroll]); // 桶が下がったぶん、止め具の側の糸が短くなる
+  }
+  /** 剛体の姿勢が決まったあとの仕上げ。rope: 滑車から止め具までの糸の長さ  T: フィラメントの温度  scroll: 巻物のほどけた長さ */
+  #settle(rope, T, scroll) {
+    const D = this.bodyData, n = this.nb, [wx, wy, wz, wr] = this.world.marks.wheel, a = rope / wr;
     D.set([wx, wy, wz], this.wheel * 4); D.set([0, 0, Math.sin(a / 2), Math.cos(a / 2)], (n + this.wheel) * 4);
     for (const s of this.spheres) { const x = D[s.i * 4], y = D[s.i * 4 + 1], z = D[s.i * 4 + 2]; this.u.uSph.value[s.k].set(x, y, z, s.r); this.u.uSphF.value[s.k] = this.#under(s, x, y, z); }
     this.u.tBody.value.needsUpdate = true;
     // フィラメント: 温度の 4 乗で光り、低い温度ほど赤い
-    const T = this.tape.scalar('lampT', t), x = T / 2700; this.lampT = T;
+    const x = T / 2700; this.lampT = T;
     const g = Math.max(0, x) ** 9; this.u.uLamp.value.set(LAMP_C[0], LAMP_C[1] * Math.min(1, x ** 3), LAMP_C[2] * Math.min(1, x ** 6), g < 1e-3 ? 0 : g);
-    this.extras?.update(t);
+    this.extras?.update(scroll);
   }
 
   // -------------------------------------------------------------- 影
@@ -245,12 +272,13 @@ export class Engine {
     this.deskAO = new THREE.WebGLRenderTarget(1536, 544, { format: THREE.RGBAFormat, type: THREE.UnsignedByteType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }); this.u.tDeskAO.value = this.deskAO.texture;
   }
   renderFootprints() {
-    const D = this.bodyData, n = this.idx.count, A = this.footA.array, B = this.footB.array, rot = (q, k, v) => { const x = D[q], y = D[q + 1], z = D[q + 2], w = D[q + 3], tx = 2 * (y * v[2] - z * v[1]), ty = 2 * (z * v[0] - x * v[2]), tz = 2 * (x * v[1] - y * v[0]); return [v[0] + w * tx + y * tz - z * ty, v[1] + w * ty + z * tx - x * tz, v[2] + w * tz + x * ty - y * tx]; };
+    const D = this.bodyData, n = this.nb, A = this.footA.array, B = this.footB.array, rot = (q, k, v) => { const x = D[q], y = D[q + 1], z = D[q + 2], w = D[q + 3], tx = 2 * (y * v[2] - z * v[1]), ty = 2 * (z * v[0] - x * v[2]), tz = 2 * (x * v[1] - y * v[0]); return [v[0] + w * tx + y * tz - z * ty, v[1] + w * ty + z * tx - x * tz, v[2] + w * tz + x * ty - y * tx]; };
     this.dominoes.forEach(({ i, size: [T, H] }, k) => {
       const q = (n + i) * 4, up = rot(q, 0, [0, 1, 0]), ex = rot(q, 0, [1, 0, 0]); let fx = up[0], fz = up[2]; const l = Math.hypot(fx, fz);
       if (l < 0.02) { fx = ex[0]; fz = ex[2]; } const m = 1 / (Math.hypot(fx, fz) || 1); fx *= m; fz *= m;
       const s = ex[0] * fx + ex[2] * fz >= 0 ? 1 : -1; // 倒れる側の下の角が床に残る
-      A.set([D[i * 4] - (up[0] * H) / 2 + (s * ex[0] * T) / 2, D[i * 4 + 2] - (up[2] * H) / 2 + (s * ex[2] * T) / 2, fx, fz], k * 4); B.set([Math.acos(Math.min(1, Math.max(0, up[1]))) / (Math.PI / 2), H / DOMINO[1], Math.max(0, D[i * 4 + 1] - (up[1] * H) / 2 - (Math.abs(ex[1]) * T) / 2)], k * 3);
+      const off = D[i * 4 + 1] < -1 ? 0 : 1; // 机から落ちた札の影は、天板には描かない
+      A.set([D[i * 4] - (up[0] * H) / 2 + (s * ex[0] * T) / 2, D[i * 4 + 2] - (up[2] * H) / 2 + (s * ex[2] * T) / 2, fx, fz], k * 4); B.set([Math.acos(Math.min(1, Math.max(0, up[1]))) / (Math.PI / 2), (off * H) / DOMINO[1], Math.max(0, D[i * 4 + 1] - (up[1] * H) / 2 - (Math.abs(ex[1]) * T) / 2)], k * 3);
     });
     this.footA.needsUpdate = this.footB.needsUpdate = true;
     const { gl } = this; gl.setRenderTarget(this.deskAO); gl.setClearColor(0xffffff, 1); gl.clear(true, false, false); gl.setClearColor(0, 1); gl.render(this.footScene, this.dummy);

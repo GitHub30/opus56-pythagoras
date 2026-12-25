@@ -3,6 +3,8 @@
 // 要所ごとに「何を・どちらから・どれくらいの大きさで見るか」だけを決めておき、
 // その間は、時間の前後両方向に平滑化してつなぐ。先が分かっているので、球が動き出す少し前からカメラも動ける。
 
+import { ROOM } from '../machine/dress.js';
+
 const HZ = 60, PRE = 3.2, POST = 3; // 本編の前後に足す時間(秒)
 const DEG = Math.PI / 180;
 
@@ -112,6 +114,16 @@ export class Director {
     return out;
   }
   static eye(c, out = [0, 0, 0]) { const e = Math.cos(c.el); out[0] = c.at[0] + c.dist * Math.sin(c.az) * e; out[1] = c.at[1] + c.dist * Math.sin(c.el); out[2] = c.at[2] + c.dist * Math.cos(c.az) * e; return out; }
+}
+
+/** 触って遊ぶときの、はじめの眺め。机の全体が、指でねらえる大きさで入る(縦画面では、机の左の端から長い向きに見下ろす) */
+const OVER = { wide: { at: [0, 7, 1], az: -7, el: 33, w: 236, h: 94, v: 32, f: 0.5 }, tall: { at: [0, 6, -2], az: -90, el: 50, w: 90, h: 160, v: 46, f: 0.5 } };
+export function overview(aspect) {
+  const u = ease(Math.min(1, Math.max(0, (1 - aspect) / 0.35))), { wide: p, tall: q } = OVER, g = (k) => p[k] + (q[k] - p[k]) * u, az = g('az') * DEG, el = g('el') * DEG, at = p.at.map((x, i) => x + (q.at[i] - x) * u), k = Math.tan((g('v') * DEG) / 2);
+  let dist = Math.max(g('h') / (2 * k), g('w') / (2 * k * aspect)), fov = g('v'), far = 1e9; const d = [Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)], lo = [ROOM.x0, ROOM.y0, ROOM.z0], hi = [ROOM.x1, ROOM.y1, ROOM.z1];
+  for (let i = 0; i < 3; i++) if (Math.abs(d[i]) > 1e-3) far = Math.min(far, ((d[i] > 0 ? hi[i] - 14 : lo[i] + 14) - at[i]) / d[i]);
+  if (dist > far) { fov = (2 / DEG) * Math.atan((k * dist) / far); dist = far; } // 壁や天井より後ろへは下がれない。足りないぶんは画角を広げて補う
+  return { at, az, el, dist, fov, aperture: g('f') };
 }
 
 /** 場面の明かり。電球がともる直前から部屋の光をしぼり、フィラメントの光を主役にする */
